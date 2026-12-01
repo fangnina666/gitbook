@@ -1,7 +1,7 @@
 name: Sync Files from Another Repo
 on:
   schedule:
-    - cron: '50 * * * *'  # 每天執行一次
+    - cron: '50 * * * *'  # 每小時第 50 分執行
   workflow_dispatch:  # 也可以手動觸發
 jobs:
   sync:
@@ -63,11 +63,14 @@ jobs:
           
           rm -rf stock_legal_info
           rm -rf stock_wave_score
+      - name: Generate _sidebar.md (Year/Month/Day collapsible)
+        run: bash scripts/gen_sidebar.sh
+
       - name: Commit and push if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add reports_his/
+          git add reports_his/ _sidebar.md
           
           if git diff --staged --quiet; then
             echo "No changes to commit"

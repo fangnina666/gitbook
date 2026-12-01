@@ -51,7 +51,9 @@ IFS=$'\n' LINES_SORTED=($(printf '%s\n' "${LINES[@]}" | sort -r -t '|' -k1,1 -k2
       if [[ "$base" =~ ^result_combined_reco_([0-9]{8}) ]]; then
         reco_ymd="${BASH_REMATCH[1]}"
         title="📌 選股摘要 (${reco_ymd})"
-      elif [[ "$base" == result_combined_reco* ]]; then
+      elif [[ "$base" =~ ^wave_score_([0-9]{8})_summary_gai ]]; then
+    title="📈 WaveScore 智能解說 (${BASH_REMATCH[1]})"
+  elif [[ "$base" == result_combined_reco* ]]; then
         title="📌 選股摘要"
       else
         title="$base"

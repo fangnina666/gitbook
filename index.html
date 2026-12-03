@@ -1,28 +1,61 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <title>My Docs</title>
+  <title>StockBook</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify/lib/themes/vue.css" />
+  
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/themes/vue.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify-sidebar-collapse@1.3.5/dist/sidebar.min.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" />
+  <link rel="stylesheet" href="assets/stockbook.css" />
+
+  <script>
+    // 深色模式：先套用，避免閃爍（記住使用者選擇，否則跟隨系統）
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('stockbook-theme'); } catch (e) {}
+      if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-116QT56CXC"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-116QT56CXC');
+  </script>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">Loading…</div>
+
+  <script src="assets/stockbook.js"></script>
   <script>
     window.$docsify = {
-      name: 'My Docs',
-      loadSidebar: true,          // 讀取 _sidebar.md
-      subMaxLevel: 2,             // 右側錨點層級
-      search: {                   // 全文搜尋（跨頁）
+      name: '📈 StockBook',
+      basePath: '/gitbook/',
+      homepage: 'README.md',
+      loadSidebar: true,
+      subMaxLevel: 3,
+      sidebarDisplayLevel: 3,
+      search: {
+        maxAge: 86400000, // 過期時間，單位毫秒（1天）
         paths: 'auto',
-        placeholder: '搜尋整站…',
-        noData: '找不到結果',
-        depth: 6,
-        maxAge: 86400000
-      }
+        placeholder: '🔍 搜尋報告…',
+        noData: '沒有找到結果！',
+        depth: 6
+      },
+      // 外觀美化與快速選單都在 assets/stockbook.js
+      plugins: [window.StockBookPlugin]
     }
   </script>
-  <script src="//cdn.jsdelivr.net/npm/docsify/lib/docsify.min.js"></script>
-  <script src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/docsify.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify@4.13.1/lib/plugins/search.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify-sidebar-collapse@1.3.5/dist/docsify-sidebar-collapse.min.js"></script>
 </body>
 </html>

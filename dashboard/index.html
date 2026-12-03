@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>StockBook Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="台股三大法人、WaveScore 趨勢分析與訊號回測" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" />
+  <link rel="stylesheet" href="app.css" />
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('stockbook-theme'); } catch (e) {}
+      if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-116QT56CXC"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-116QT56CXC');
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <a href="../" class="back" title="回報告網站">📈 StockBook</a>
+      <span class="sep">/</span>
+      <span class="title">Dashboard</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <a href="#overview" data-tab="overview" role="tab">市場總覽</a>
+      <a href="#stock" data-tab="stock" role="tab">個股分析</a>
+      <a href="#backtest" data-tab="backtest" role="tab">回測</a>
+    </nav>
+    <div class="right">
+      <span id="updated" class="muted small"></span>
+      <button id="themeBtn" class="icon-btn" title="切換深色／淺色">◐</button>
+    </div>
+  </header>
+
+  <div id="loading" class="loading">
+    <div class="spinner"></div>
+    <div id="loadingText">載入資料中…</div>
+  </div>
+
+  <main id="main" hidden>
+    <!-- ================= 市場總覽 ================= -->
+    <section id="tab-overview" class="tab">
+      <div class="section-head">
+        <h1>市場總覽 <span id="ovDate" class="muted"></span></h1>
+        <div class="seg" id="ovRange">
+          <button data-n="22">1 月</button><button data-n="66" class="on">3 月</button><button data-n="132">6 月</button><button data-n="0">全部</button>
+        </div>
+      </div>
+      <div class="kpis" id="ovKpis"></div>
+      <div class="card">
+        <div class="card-head"><h2>加權指數與三大法人每日買賣超</h2><span class="muted small">單位：億元（買賣超股數 × 當日收盤價）</span></div>
+        <div id="chMarket" class="chart tall"></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <div class="card-head"><h2>法人累積買賣超</h2><span class="muted small">區間起點歸零，億元</span></div>
+          <div id="chCum" class="chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>產業資金流向</h2>
+            <div class="seg small" id="indDays"><button data-n="1">1 日</button><button data-n="5" class="on">5 日</button><button data-n="20">20 日</button></div>
+          </div>
+          <div id="chInd" class="chart"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>買賣超排行</h2>
+          <div class="ctrls">
+            <div class="seg small" id="rankWho"><button data-k="f" class="on">外資</button><button data-k="i">投信</button><button data-k="d">自營</button><button data-k="t">三大合計</button></div>
+            <div class="seg small" id="rankDays"><button data-n="1" class="on">當日</button><button data-n="5">5 日</button><button data-n="20">20 日</button></div>
+          </div>
+        </div>
+        <div class="grid2 tight">
+          <div><h3 class="up">買超前 15</h3><div id="rankBuy" class="tbl-wrap"></div></div>
+          <div><h3 class="down">賣超前 15</h3><div id="rankSell" class="tbl-wrap"></div></div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <div class="card-head"><h2>連續買超天數排行</h2>
+            <div class="seg small" id="streakWho"><button data-k="i" class="on">投信</button><button data-k="f">外資</button><button data-k="t">三大合計</button></div>
+          </div>
+          <div id="streakTbl" class="tbl-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>WaveScore 最新入選</h2><span id="waveDate" class="muted small"></span></div>
+          <div id="waveTbl" class="tbl-wrap"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 個股分析 ================= -->
+    <section id="tab-stock" class="tab" hidden>
+      <div class="section-head">
+        <h1 id="stTitle">個股分析</h1>
+        <div class="search">
+          <input id="stInput" list="stList" placeholder="輸入代號或名稱，例如 2330 或 台積電" autocomplete="off" />
+          <datalist id="stList"></datalist>
+          <button id="stGo" class="btn">查詢</button>
+        </div>
+      </div>
+      <div class="kpis" id="stKpis"></div>
+      <div class="card">
+        <div class="card-head"><h2>股價、法人買賣超與累積買超</h2>
+          <div class="ctrls">
+            <div class="seg small" id="stRange"><button data-n="66">3 月</button><button data-n="132" class="on">6 月</button><button data-n="0">全部</button></div>
+          </div>
+        </div>
+        <div id="chStock" class="chart xtall"></div>
+        <p class="muted small">▲ 標記為入選 WaveScore 前 30 名的日子；買賣超單位：張。</p>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <div class="card-head"><h2>WaveScore 入選紀錄</h2></div>
+          <div id="stWave" class="tbl-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>近 20 個交易日</h2></div>
+          <div id="stDaily" class="tbl-wrap"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 回測 ================= -->
+    <section id="tab-backtest" class="tab" hidden>
+      <div class="section-head"><h1>訊號回測</h1></div>
+      <div class="card">
+        <form id="btForm" class="bt-form" onsubmit="return false">
+          <div class="field">
+            <label>訊號</label>
+            <select name="sig">
+              <option value="wave">WaveScore 入選</option>
+              <option value="streak">法人連續買超</option>
+              <option value="rank">法人買超金額排行</option>
+              <option value="flip">法人由賣轉買</option>
+            </select>
+          </div>
+          <div class="field sig-wave"><label>前 N 名</label><input name="topN" type="number" min="1" max="30" value="10" /></div>
+          <div class="field sig-wave"><label>評級</label><select name="grade"><option value="">全部</option></select></div>
+          <div class="field sig-wave"><label>最低 WaveScore</label><input name="minScore" type="number" step="0.01" value="0" /></div>
+          <div class="field sig-streak sig-rank sig-flip" hidden><label>法人</label>
+            <select name="who"><option value="i">投信</option><option value="f">外資</option><option value="t">三大合計</option><option value="fi">外資＋投信同步</option></select></div>
+          <div class="field sig-streak" hidden><label>連買 ≥ 天</label><input name="streakK" type="number" min="1" max="30" value="3" /></div>
+          <div class="field sig-flip" hidden><label>之前連賣 ≥ 天</label><input name="flipK" type="number" min="1" max="30" value="5" /></div>
+          <div class="field sig-rank" hidden><label>每日前 N 名</label><input name="rankN" type="number" min="1" max="50" value="10" /></div>
+          <div class="field sig-streak sig-flip sig-rank" hidden><label>當日買超 ≥ 億元</label><input name="minAmt" type="number" step="0.1" value="0.1" /></div>
+          <div class="field"><label>持有天數</label><input name="hold" type="number" min="1" max="60" value="5" /></div>
+          <div class="field"><label>進場</label>
+            <select name="entry"><option value="1">訊號隔日收盤</option><option value="0">訊號當日收盤</option></select></div>
+          <div class="field"><label>來回成本 %</label><input name="cost" type="number" step="0.01" value="0.585" /></div>
+          <div class="field"><label>最低股價</label><input name="minPx" type="number" step="1" value="10" /></div>
+          <div class="field"><label>起</label><input name="from" type="date" /></div>
+          <div class="field"><label>迄</label><input name="to" type="date" /></div>
+          <div class="field check"><label><input name="noOverlap" type="checkbox" checked /> 持有中不重複進場</label></div>
+          <div class="field action"><button id="btRun" class="btn primary">執行回測</button></div>
+        </form>
+        <p class="muted small" id="btNote"></p>
+      </div>
+      <div id="btOut" hidden>
+        <div class="kpis" id="btKpis"></div>
+        <div class="card">
+          <div class="card-head"><h2>權益曲線</h2><span class="muted small">每筆等權重，起點 = 100，含交易成本</span></div>
+          <div id="chEquity" class="chart"></div>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <div class="card-head"><h2>不同持有天數的平均報酬</h2><span class="muted small">同一組訊號，扣成本</span></div>
+            <div id="chHoldRet" class="chart short"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>不同持有天數的勝率</h2></div>
+            <div id="chHoldWin" class="chart short"></div>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <div class="card-head"><h2>單筆報酬分布</h2></div>
+            <div id="chHist" class="chart short"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>各月平均報酬</h2><span class="muted small">依進場月份</span></div>
+            <div id="chMonthly" class="chart short"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>交易明細</h2><button id="btCsv" class="btn small">下載 CSV</button></div>
+          <div id="btTrades" class="tbl-wrap"></div>
+          <div id="btPager" class="pager"></div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot muted small">
+      資料來源：證交所／櫃買中心三大法人、每日收盤價；WaveScore 每日報告。回測為歷史模擬，不含滑價與流動性限制，僅供研究參考。
+    </footer>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.1/echarts.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -7,6 +7,8 @@
       - 2026-12-03
         - [📈 WaveScore 智能解說 (20261203)](/reports_his/wave_score_20261203_summary_gai.md)
         - [result_台股券商分點_20261203](/reports_his/result_台股券商分點_20261203.md)
+        - [result_法人進出_20261203](/reports_his/result_法人進出_20261203.md)
+        - [result_法人偷偷買_20261203](/reports_his/result_法人偷偷買_20261203.md)
         - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)
         - [email_body](/reports_his/email_body.md)
         - [README](/reports_his/README.md)

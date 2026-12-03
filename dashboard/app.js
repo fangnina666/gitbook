@@ -78,10 +78,13 @@
     for (let j = 0; j < N; j++) { if (isNum(raw[j])) last = raw[j]; S.bench[j] = last; }
     // WaveScore：對應到 ≤ 該日的最近交易日
     S.waveByIdx = {};
-    for (const [d, rows] of Object.entries(wave.days)) {
-      let j = S.idx[d];
-      if (j === undefined) { j = S.dates.findIndex((x) => x > d) - 1; if (j < 0) j = S.N - 1; }
-      S.waveByIdx[j] = rows;
+    // 交易日本身的報告優先；週末／休市日的報告只在該交易日沒有報告時補上
+    const wds = Object.keys(wave.days).sort();
+    for (const d of wds) if (S.idx[d] !== undefined) S.waveByIdx[S.idx[d]] = wave.days[d];
+    for (const d of wds) {
+      if (S.idx[d] !== undefined) continue;
+      let j = S.dates.findIndex((x) => x > d); j = j < 0 ? S.N - 1 : j - 1;
+      if (j >= 0 && !S.waveByIdx[j]) S.waveByIdx[j] = wave.days[d];
     }
     // 最新有收盤價的交易日
     S.lastPx = S.N - 1;

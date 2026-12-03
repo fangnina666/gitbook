@@ -456,8 +456,8 @@
     const tr = trades(sig.slice(), p, p.hold);
     $('btOut').hidden = false;
     const notes = [`共 ${sig.length} 個訊號、${tr.length} 筆交易`, `大盤基準：${S.benchName}`];
-    if (S.meta.coverage.price_days < S.meta.coverage.days) notes.push(`⚠️ 有 ${S.meta.coverage.days - S.meta.coverage.price_days} 個交易日尚無收盤價，那些日子的訊號無法回測`);
-    if (p.sig !== 'wave' && S.meta.coverage.otc_days < S.meta.coverage.days) notes.push('上櫃股的法人資料從較晚日期開始');
+    if (S.meta.coverage.price_days < S.meta.coverage.days) notes.push(`有 ${S.meta.coverage.days - S.meta.coverage.price_days} 天沒有收盤價（多為休市日），當天訊號略過`);
+    if (p.sig !== 'wave' && S.meta.coverage.otc_days < S.meta.coverage.price_days) notes.push('上櫃股的法人資料從較晚日期開始');
     $('btNote').textContent = notes.join('　·　');
     if (!tr.length) { $('btKpis').innerHTML = '<div class="kpi"><div class="k">結果</div><div class="v">沒有交易</div><div class="s">放寬條件或調整期間</div></div>'; return; }
     const rs = tr.map((t) => t.r), wins = rs.filter((r) => r > 0), loss = rs.filter((r) => r <= 0);

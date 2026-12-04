@@ -149,15 +149,19 @@
           <div class="field">
             <label>訊號</label>
             <select name="sig">
-              <option value="wave">WaveScore 入選</option>
+              <option value="report" selected>報告點名</option>
+              <option value="wave">WaveScore 入選（可篩分數）</option>
               <option value="streak">法人連續買超</option>
               <option value="rank">法人買超金額排行</option>
               <option value="flip">法人由賣轉買</option>
             </select>
           </div>
-          <div class="field sig-wave"><label>前 N 名</label><input name="topN" type="number" min="1" max="30" value="10" /></div>
-          <div class="field sig-wave"><label>評級</label><select name="grade"><option value="">全部</option></select></div>
-          <div class="field sig-wave"><label>最低 WaveScore</label><input name="minScore" type="number" step="0.01" value="0" /></div>
+          <div class="field sig-report"><label>報告</label><select name="rep"><option value="">全部報告（分開比較）</option></select></div>
+          <div class="field sig-report"><label>分類</label><select name="rsub"><option value="">全部</option></select></div>
+          <div class="field sig-report"><label>每期前 N 名</label><input name="rTopN" type="number" min="1" max="100" value="10" /></div>
+          <div class="field sig-wave" hidden><label>前 N 名</label><input name="topN" type="number" min="1" max="30" value="10" /></div>
+          <div class="field sig-wave" hidden><label>評級</label><select name="grade"><option value="">全部</option></select></div>
+          <div class="field sig-wave" hidden><label>最低 WaveScore</label><input name="minScore" type="number" step="0.01" value="0" /></div>
           <div class="field sig-streak sig-rank sig-flip" hidden><label>法人</label>
             <select name="who"><option value="i">投信</option><option value="f">外資</option><option value="t">三大合計</option><option value="fi">外資＋投信同步</option></select></div>
           <div class="field sig-streak" hidden><label>連買 ≥ 天</label><input name="streakK" type="number" min="1" max="30" value="3" /></div>
@@ -178,6 +182,10 @@
       </div>
       <div id="btOut" hidden>
         <div class="kpis" id="btKpis"></div>
+        <div class="card" id="btCmpCard" hidden>
+          <div class="card-head"><h2>各報告比較</h2><span class="muted small">同樣的持有天數與成本，各報告分開計算</span></div>
+          <div id="btCmp" class="tbl-wrap"></div>
+        </div>
         <div class="card">
           <div class="card-head"><h2>權益曲線</h2><span class="muted small">每筆等權重，起點 = 100，含交易成本</span></div>
           <div id="chEquity" class="chart"></div>

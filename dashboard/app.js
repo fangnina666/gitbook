@@ -372,14 +372,30 @@
     const line = (k, name) => ({ name, type: 'line', xAxisIndex: 3, yAxisIndex: 3, data: cum(o[k]), showSymbol: false, lineStyle: { width: 2, color: seriesColor[k]() }, itemStyle: { color: seriesColor[k]() } });
     const laneIds = (S.ph && S.ph.reports.length ? S.ph.reports.map((r) => r[0]) : ['wave']).concat(S.v2 ? ['v2'] : []);
     const lanes = laneIds.map((r) => LANE_SHORT[r] || r);
-    const dots = picks.map((p) => ({ value: [x[p.k], LANE_SHORT[p.rid] || p.rname], p }));
-    const priceMarks = [...new Set(picks.map((p) => p.k))].map((k) => ({ value: [x[k], close[k]], n: picks.filter((p) => p.k === k) }));
+    // 每份報告一個顏色；同一份報告在股價線與時間軸用同一個圖例名稱，點圖例可一起開關
+    const laneColor = (r) => css('--r-' + r) || css('--sb-up');
+    const pickLabel = (p) => `${esc(p.rname)}${p.sub ? '・' + esc(p.sub) : ''}${p.rk ? ` 第 ${p.rk} 名` : ''}`;
+    const pickSeries = [];
+    laneIds.forEach((rid, li) => {
+      const ps = picks.filter((p) => p.rid === rid);
+      if (!ps.length) return;
+      const name = lanes[li], color = laneColor(rid);
+      const seen = new Set(), onPrice = [];
+      for (const p of ps) if (!seen.has(p.k) && close[p.k] != null) { seen.add(p.k); onPrice.push({ value: [x[p.k], close[p.k]], n: ps.filter((q) => q.k === p.k) }); }
+      pickSeries.push(
+        { name, type: 'scatter', data: onPrice, symbol: 'circle', symbolSize: 7, symbolOffset: [0, 9 + li * 7], z: 5,
+          itemStyle: { color, borderColor: css('--sb-surface'), borderWidth: 1 },
+          tooltip: { trigger: 'item', formatter: (q) => `${q.value[0]}<br/>` + q.data.n.map(pickLabel).join('<br/>') } },
+        { name, type: 'scatter', xAxisIndex: 1, yAxisIndex: 1, data: ps.map((p) => ({ value: [x[p.k], name], p })), symbolSize: 9,
+          itemStyle: { color, borderColor: css('--sb-surface'), borderWidth: 1.5 },
+          tooltip: { trigger: 'item', formatter: (q) => `${fmtD(q.data.p.d)}<br/>${pickLabel(q.data.p)}` } });
+    });
     const zoomAxes = [0, 1, 2, 3];
     chart('chStock').setOption({
       textStyle: b.textStyle,
       tooltip: Object.assign(b.tooltip, { valueFormatter: (v) => isNum(v) ? fmt(v, Math.abs(v) < 1000 ? 2 : 0) : '—' }),
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      legend: Object.assign(b.legend, { data: ['收盤', 'MA20', 'MA60', '外資', '投信', '自營', '報告點名'] }),
+      legend: Object.assign(b.legend, { data: ['收盤', 'MA20', 'MA60', '外資', '投信', '自營', ...lanes.filter((n, i) => picks.some((p) => p.rid === laneIds[i])).map((n) => ({ name: n, icon: 'circle' }))] }),
       grid: [
         { left: 92, right: 16, top: 34, height: '33%' },
         { left: 92, right: 16, top: '41%', height: '13%' },
@@ -398,12 +414,9 @@
                  { type: 'slider', xAxisIndex: zoomAxes, start: rangeStart(stS.n, S.N), end: 100, height: 16, bottom: 6, borderColor: b.border, textStyle: { color: b.text2 } }],
       series: [
         { name: '收盤', type: 'line', data: close, showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: b.text }, itemStyle: { color: b.text } },
-        { name: 'MA20', type: 'line', data: ma(20), showSymbol: false, lineStyle: { width: 1.5, color: css('--s-foreign'), type: 'dashed' }, itemStyle: { color: css('--s-foreign') } },
-        { name: 'MA60', type: 'line', data: ma(60), showSymbol: false, lineStyle: { width: 1.5, color: css('--s-it'), type: 'dotted' }, itemStyle: { color: css('--s-it') } },
-        { name: '報告點名', type: 'scatter', data: priceMarks, symbol: 'triangle', symbolSize: 11, z: 5, itemStyle: { color: css('--sb-up'), borderColor: css('--sb-surface'), borderWidth: 2 },
-          tooltip: { trigger: 'item', formatter: (q) => `${q.value[0]}<br/>` + q.data.n.map((p) => `${esc(LANE_SHORT[p.rid] || p.rname)}${p.sub ? '・' + esc(p.sub) : ''}${p.rk ? ` 第 ${p.rk} 名` : ''}`).join('<br/>') } },
-        { name: '報告點名', type: 'scatter', xAxisIndex: 1, yAxisIndex: 1, data: dots, symbolSize: 9, itemStyle: { color: css('--sb-up'), borderColor: css('--sb-surface'), borderWidth: 1.5 },
-          tooltip: { trigger: 'item', formatter: (q) => `${fmtD(q.data.p.d)}<br/>${esc(q.data.p.rname)}${q.data.p.sub ? '<br/>' + esc(q.data.p.sub) : ''}${q.data.p.rk ? `<br/>第 ${q.data.p.rk} 名` : ''}` } },
+        { name: 'MA20', type: 'line', data: ma(20), showSymbol: false, lineStyle: { width: 1.5, color: css('--s-bench'), type: 'dashed' }, itemStyle: { color: css('--s-bench') } },
+        { name: 'MA60', type: 'line', data: ma(60), showSymbol: false, lineStyle: { width: 1.5, color: css('--sb-text-2'), type: 'dotted' }, itemStyle: { color: css('--sb-text-2') } },
+        ...pickSeries,
         bar('f', '外資'), bar('i', '投信'), bar('d', '自營'),
         line('f', '外資'), line('i', '投信'), line('d', '自營'),
       ],
@@ -413,7 +426,7 @@
     const wrows = picks.slice().reverse().map((p) => ({ p, r5: fwd(o, p.k, 5), r20: fwd(o, p.k, 20) }));
     $('stWave').innerHTML = table([
       { h: '日期', l: true, v: (w) => fmtD(w.p.d) },
-      { h: '報告', l: true, v: (w) => esc(LANE_SHORT[w.p.rid] || w.p.rname) },
+      { h: '報告', l: true, v: (w) => `<span class="dot" style="background:var(--r-${w.p.rid})"></span>${esc(LANE_SHORT[w.p.rid] || w.p.rname)}` },
       { h: '分類', l: true, v: (w) => esc(w.p.sub) },
       { h: '名次', v: (w) => w.p.rk ?? '' },
       { h: '隔日起 5 日', v: (w) => pct(w.r5, 1), cls: (w) => cls(w.r5) },

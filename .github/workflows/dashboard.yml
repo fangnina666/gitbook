@@ -5,11 +5,6 @@ on:
     - cron: '30 10 * * 1-5'   # 台灣 18:30（盤後法人資料公布後）
     - cron: '30 23 * * 0-4'   # 台灣隔天 07:30（等夜間 WaveScore 跑完再更新一次）
   workflow_dispatch:
-  push:
-    branches: ['claude/project-thread-ojlcpg']
-    paths:
-      - 'dashboard/build/**'
-      - '.github/workflows/dashboard.yml'
 
 permissions:
   contents: write

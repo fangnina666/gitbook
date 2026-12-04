@@ -108,7 +108,7 @@ h3 { font-size: .92rem; margin: 0 0 8px; }
 .chart { width: 100%; height: 320px; }
 .chart.short { height: 260px; }
 .chart.tall { height: 440px; }
-.chart.xtall { height: 620px; }
+.chart.xtall { height: 760px; }
 
 /* ---------- KPI ---------- */
 .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -184,7 +184,7 @@ td a.stk { font-weight: 600; }
   .right #updated { display: none; }
   main { padding: 14px 16px 40px; }
   .chart.tall { height: 380px; }
-  .chart.xtall { height: 560px; }
+  .chart.xtall { height: 700px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi .v { font-size: 1.2rem; }
   .search { max-width: none; width: 100%; }

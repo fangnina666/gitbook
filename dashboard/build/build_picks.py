@@ -853,6 +853,23 @@ def build_market(market, px, flows, picks, meta, names):
     }
 
 
+def write_picks_hist(data: Path, picks, meta):
+    """個股分析用：每檔台股被哪些報告、在哪天點名過。輸出 picks_hist.json。
+    by_code[code] = [[報告序號, 日期, 分類序號, 名次], ...]"""
+    rids = [r for r in picks if meta[r]["market"] == "tw"]
+    subs, sub_idx, by_code = [], {}, {}
+    for ri, rid in enumerate(rids):
+        for d, pl, _ in picks[rid]:
+            for p in pl:
+                sub = p.get("sub") or ""
+                if sub not in sub_idx:
+                    sub_idx[sub] = len(subs); subs.append(sub)
+                by_code.setdefault(p["code"], []).append([ri, d, sub_idx[sub], p.get("rank")])
+    out = {"reports": [[r, meta[r]["name"]] for r in rids], "subs": subs, "by_code": by_code}
+    (data / "picks_hist.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    log(f"✅ picks_hist.json {(data / 'picks_hist.json').stat().st_size / 1024:.0f} KB，{len(by_code)} 檔")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--reports", default=str(HERE.parent.parent / "reports_his"))
@@ -892,6 +909,7 @@ def main():
                                 "latest": {"d": last[0], "picks": [p["code"] for p in last[1]]} if last else None}
 
     (data / "picks.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    write_picks_hist(data, picks, meta)
     sz = (data / "picks.json").stat().st_size
     log(f"✅ picks.json {sz / 1024:.0f} KB")
     for mk, m in out["markets"].items():

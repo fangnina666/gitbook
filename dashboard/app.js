@@ -295,63 +295,130 @@
   // ================================================================ 個股
   const stS = { code: '2330', n: 132 };
 
+  // 各報告的點名紀錄（picks_hist.json）與 v2 今日名單（picks_v2.json），進個股頁時才載入
+  const LANE_SHORT = { stealth: '法人偷偷買', flows: '法人進出 T86', broker: '券商分點', reco: '綜合推薦', wave: 'WaveScore', v2: 'v2 新版算法' };
+  function ensureStockExtras() {
+    if (S.phLoading) return;
+    S.phLoading = true;
+    Promise.all([
+      getJSON('picks_hist.json').catch(() => null),
+      S.v2 ? Promise.resolve(S.v2) : getJSON('picks_v2.json').catch(() => null),
+    ]).then(([ph, v2]) => {
+      S.ph = ph || { reports: [], subs: [], by_code: {} };
+      if (v2) S.v2 = v2;
+      if (current === 'stock') renderStock();
+    });
+  }
+  // 日期 → 交易日序號（非交易日對到之前最近的交易日）
+  function idxOnOrBefore(d) {
+    if (S.idx[d] !== undefined) return S.idx[d];
+    let lo = 0, hi = S.N - 1, r = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (S.dates[m] <= d) { r = m; lo = m + 1; } else hi = m - 1; }
+    return r;
+  }
+  function stockPicks(c) {
+    const out = [];
+    if (S.ph) {
+      const reps = S.ph.reports;
+      for (const [ri, d, si, rk] of (S.ph.by_code[c] || [])) {
+        const k = idxOnOrBefore(d); if (k < 0) continue;
+        out.push({ k, d, rid: reps[ri][0], rname: reps[ri][1], sub: S.ph.subs[si] || '', rk });
+      }
+    } else {
+      // 還沒載入時先用 WaveScore
+      for (const [k, rows] of Object.entries(S.waveByIdx)) {
+        const r = rows.find((x) => x[0] === c);
+        if (r) out.push({ k: Number(k), d: S.dates[k], rid: 'wave', rname: 'WaveScore 智能解說', sub: r[1] <= 10 ? '前 10 名' : '11–30 名', rk: r[1] });
+      }
+    }
+    if (S.v2 && Array.isArray(S.v2.today)) {
+      const i = S.v2.today.findIndex((x) => x.c === c);
+      if (i >= 0) {
+        const t = S.v2.today[i], d = (S.v2.meta && S.v2.meta.price_to) || S.dates[S.N - 1];
+        const sc = t.score ? t.score[String((S.v2.meta && S.v2.meta.main) || 20)] : null;
+        out.push({ k: idxOnOrBefore(d), d, rid: 'v2', rname: 'v2 新版算法', sub: `今日名單${sc != null ? `（分數 ${sc}）` : ''}`, rk: i + 1 });
+      }
+    }
+    return out.sort((x, y) => x.k - y.k || x.rid.localeCompare(y.rid));
+  }
+
   function renderStock(code) {
     if (code) stS.code = code;
+    if (!S.ph) ensureStockExtras();
     const c = stS.code, o = S.st[c];
     $('stInput').value = c;
     if (!o) { $('stTitle').textContent = `找不到 ${c}`; $('stKpis').innerHTML = ''; return; }
     $('stTitle').innerHTML = `${c} ${esc(nameOf(c))} <span class="muted">${esc(indOf(c))} · ${esc((S.meta.names[c] || [])[2] || '')}</span>`;
     let j = S.N - 1; while (j > 0 && !isNum(o.c[j])) j--;
-    const waveDays = Object.entries(S.waveByIdx).filter(([, rows]) => rows.some((r) => r[0] === c)).map(([k, rows]) => [Number(k), rows.find((r) => r[0] === c)]).sort((a, b) => a[0] - b[0]);
+    const picks = stockPicks(c);
+    const recent = picks.filter((p) => p.k > j - 20);
+    const last = picks[picks.length - 1];
     const kp = [
       { k: `收盤 ${fmtDs(S.dates[j])}`, v: fmt(o.c[j], 2), c: cls(ret(o, j, 1)), s: `${pct(ret(o, j, 1))}` },
       { k: '5 日／20 日漲跌', v: pct(ret(o, j, 5), 1), c: cls(ret(o, j, 5)), s: `20 日 ${pct(ret(o, j, 20), 1)}` },
       { k: '60 日漲跌', v: pct(ret(o, j, 60), 1), c: cls(ret(o, j, 60)), s: '' },
       { k: '外資 5 日（張）', v: sgn(win(o.f, j, 5)), c: cls(win(o.f, j, 5)), s: `20 日 ${sgn(win(o.f, j, 20))}；連買 ${streakAt(o.f, j)} 天` },
       { k: '投信 5 日（張）', v: sgn(win(o.i, j, 5)), c: cls(win(o.i, j, 5)), s: `20 日 ${sgn(win(o.i, j, 20))}；連買 ${streakAt(o.i, j)} 天` },
-      { k: 'WaveScore 入選', v: `${waveDays.length} 次`, c: '', s: waveDays.length ? `最近 ${fmtD(S.dates[waveDays[waveDays.length - 1][0]])}` : '期間內未入選' },
+      { k: '報告點名（近 20 日）', v: `${recent.length} 次`, c: '', s: last ? `最近 ${fmtD(last.d)} ${esc(LANE_SHORT[last.rid] || last.rname)}` : '期間內沒有報告點名' },
     ];
     $('stKpis').innerHTML = kp.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
 
-    // 圖
+    // 圖：股價／各報告點名時間軸／每日買賣超／累積買賣超
     const b = base(), x = S.dates.map(fmtD);
     const close = Array.from(o.c, (v) => isNum(v) ? v : null);
     const ma = (n) => close.map((_, k) => { if (k < n - 1) return null; let s = 0, m = 0; for (let q = k - n + 1; q <= k; q++) if (close[q] != null) { s += close[q]; m++; } return m ? +(s / m).toFixed(2) : null; });
     const cum = (a) => { let t = 0; return Array.from(a, (v) => (t += isNum(v) ? v : 0)); };
-    const bar = (k, name) => ({ name, type: 'bar', stack: 'f', xAxisIndex: 1, yAxisIndex: 1, data: Array.from(o[k], (v) => isNum(v) ? v : null), itemStyle: { color: seriesColor[k]() }, barMaxWidth: 10 });
-    const line = (k, name) => ({ name, type: 'line', xAxisIndex: 2, yAxisIndex: 2, data: cum(o[k]), showSymbol: false, lineStyle: { width: 2, color: seriesColor[k]() }, itemStyle: { color: seriesColor[k]() } });
-    const marks = waveDays.map(([k, r]) => ({ value: [x[k], close[k]], rank: r[1], score: r[2], grade: r[3] }));
+    const bar = (k, name) => ({ name, type: 'bar', stack: 'f', xAxisIndex: 2, yAxisIndex: 2, data: Array.from(o[k], (v) => isNum(v) ? v : null), itemStyle: { color: seriesColor[k]() }, barMaxWidth: 10 });
+    const line = (k, name) => ({ name, type: 'line', xAxisIndex: 3, yAxisIndex: 3, data: cum(o[k]), showSymbol: false, lineStyle: { width: 2, color: seriesColor[k]() }, itemStyle: { color: seriesColor[k]() } });
+    const laneIds = (S.ph && S.ph.reports.length ? S.ph.reports.map((r) => r[0]) : ['wave']).concat(S.v2 ? ['v2'] : []);
+    const lanes = laneIds.map((r) => LANE_SHORT[r] || r);
+    const dots = picks.map((p) => ({ value: [x[p.k], LANE_SHORT[p.rid] || p.rname], p }));
+    const priceMarks = [...new Set(picks.map((p) => p.k))].map((k) => ({ value: [x[k], close[k]], n: picks.filter((p) => p.k === k) }));
+    const zoomAxes = [0, 1, 2, 3];
     chart('chStock').setOption({
       textStyle: b.textStyle,
       tooltip: Object.assign(b.tooltip, { valueFormatter: (v) => isNum(v) ? fmt(v, Math.abs(v) < 1000 ? 2 : 0) : '—' }),
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      legend: Object.assign(b.legend, { data: ['收盤', 'MA20', 'MA60', '外資', '投信', '自營', 'WaveScore 入選'] }),
-      grid: [{ left: 60, right: 16, top: 34, height: '38%' }, { left: 60, right: 16, top: '52%', height: '19%' }, { left: 60, right: 16, top: '76%', bottom: 46 }],
-      xAxis: [xCat(b, x, 0, false), xCat(b, x, 1, false), xCat(b, x, 2)],
-      yAxis: [yVal(b, 0, { name: '股價' }), yVal(b, 1, { scale: false, name: '每日（張）', splitNumber: 2, axisLabel: { color: b.text2, formatter: compact } }), yVal(b, 2, { scale: false, name: '累積（張）', splitNumber: 2, axisLabel: { color: b.text2, formatter: compact } })],
-      dataZoom: [{ type: 'inside', xAxisIndex: [0, 1, 2], start: rangeStart(stS.n, S.N), end: 100 },
-                 { type: 'slider', xAxisIndex: [0, 1, 2], start: rangeStart(stS.n, S.N), end: 100, height: 16, bottom: 6, borderColor: b.border, textStyle: { color: b.text2 } }],
+      legend: Object.assign(b.legend, { data: ['收盤', 'MA20', 'MA60', '外資', '投信', '自營', '報告點名'] }),
+      grid: [
+        { left: 92, right: 16, top: 34, height: '33%' },
+        { left: 92, right: 16, top: '41%', height: '13%' },
+        { left: 92, right: 16, top: '58%', height: '15%' },
+        { left: 92, right: 16, top: '78%', bottom: 46 },
+      ],
+      xAxis: [xCat(b, x, 0, false), xCat(b, x, 1, false), xCat(b, x, 2, false), xCat(b, x, 3)],
+      yAxis: [
+        yVal(b, 0, { name: '股價' }),
+        { type: 'category', gridIndex: 1, data: lanes, inverse: true, axisTick: { show: false }, axisLine: b.axisLine,
+          axisLabel: { color: b.text, fontSize: 11 }, splitLine: { show: true, lineStyle: { color: b.grid } } },
+        yVal(b, 2, { scale: false, name: '每日（張）', splitNumber: 2, axisLabel: { color: b.text2, formatter: compact } }),
+        yVal(b, 3, { scale: false, name: '累積（張）', splitNumber: 2, axisLabel: { color: b.text2, formatter: compact } }),
+      ],
+      dataZoom: [{ type: 'inside', xAxisIndex: zoomAxes, start: rangeStart(stS.n, S.N), end: 100 },
+                 { type: 'slider', xAxisIndex: zoomAxes, start: rangeStart(stS.n, S.N), end: 100, height: 16, bottom: 6, borderColor: b.border, textStyle: { color: b.text2 } }],
       series: [
         { name: '收盤', type: 'line', data: close, showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: b.text }, itemStyle: { color: b.text } },
         { name: 'MA20', type: 'line', data: ma(20), showSymbol: false, lineStyle: { width: 1.5, color: css('--s-foreign'), type: 'dashed' }, itemStyle: { color: css('--s-foreign') } },
         { name: 'MA60', type: 'line', data: ma(60), showSymbol: false, lineStyle: { width: 1.5, color: css('--s-it'), type: 'dotted' }, itemStyle: { color: css('--s-it') } },
-        { name: 'WaveScore 入選', type: 'scatter', data: marks, symbol: 'triangle', symbolSize: 13, z: 5, itemStyle: { color: css('--sb-up'), borderColor: css('--sb-surface'), borderWidth: 2 },
-          tooltip: { trigger: 'item', formatter: (p) => `${p.value[0]}<br/>WaveScore 第 ${p.data.rank} 名（${fmt(p.data.score, 3)}）<br/>${esc(p.data.grade)}` } },
+        { name: '報告點名', type: 'scatter', data: priceMarks, symbol: 'triangle', symbolSize: 11, z: 5, itemStyle: { color: css('--sb-up'), borderColor: css('--sb-surface'), borderWidth: 2 },
+          tooltip: { trigger: 'item', formatter: (q) => `${q.value[0]}<br/>` + q.data.n.map((p) => `${esc(LANE_SHORT[p.rid] || p.rname)}${p.sub ? '・' + esc(p.sub) : ''}${p.rk ? ` 第 ${p.rk} 名` : ''}`).join('<br/>') } },
+        { name: '報告點名', type: 'scatter', xAxisIndex: 1, yAxisIndex: 1, data: dots, symbolSize: 9, itemStyle: { color: css('--sb-up'), borderColor: css('--sb-surface'), borderWidth: 1.5 },
+          tooltip: { trigger: 'item', formatter: (q) => `${fmtD(q.data.p.d)}<br/>${esc(q.data.p.rname)}${q.data.p.sub ? '<br/>' + esc(q.data.p.sub) : ''}${q.data.p.rk ? `<br/>第 ${q.data.p.rk} 名` : ''}` } },
         bar('f', '外資'), bar('i', '投信'), bar('d', '自營'),
         line('f', '外資'), line('i', '投信'), line('d', '自營'),
       ],
     }, true);
 
-    // WaveScore 紀錄（含之後 5/20 日報酬）
-    const wrows = waveDays.slice().reverse().map(([k, r]) => ({ k, r, r5: fwd(o, k, 5), r20: fwd(o, k, 20) }));
+    // 報告點名紀錄（含隔日起 5／20 日報酬）
+    const wrows = picks.slice().reverse().map((p) => ({ p, r5: fwd(o, p.k, 5), r20: fwd(o, p.k, 20) }));
     $('stWave').innerHTML = table([
-      { h: '日期', l: true, v: (w) => fmtD(S.dates[w.k]) },
-      { h: '名次', v: (w) => w.r[1] },
-      { h: 'WaveScore', v: (w) => fmt(w.r[2], 3) },
-      { h: '評級', l: true, v: (w) => esc(w.r[3]) },
+      { h: '日期', l: true, v: (w) => fmtD(w.p.d) },
+      { h: '報告', l: true, v: (w) => esc(LANE_SHORT[w.p.rid] || w.p.rname) },
+      { h: '分類', l: true, v: (w) => esc(w.p.sub) },
+      { h: '名次', v: (w) => w.p.rk ?? '' },
       { h: '隔日起 5 日', v: (w) => pct(w.r5, 1), cls: (w) => cls(w.r5) },
       { h: '隔日起 20 日', v: (w) => pct(w.r20, 1), cls: (w) => cls(w.r20) },
-    ], wrows, { empty: '期間內沒有入選 WaveScore 前 30 名' });
+    ], wrows, { empty: S.ph ? '期間內沒有任何報告點名這檔股票' : '載入報告紀錄中…' });
 
     const drows = []; for (let k = j; k > j - 20 && k >= 0; k--) drows.push(k);
     $('stDaily').innerHTML = table([

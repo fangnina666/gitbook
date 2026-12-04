@@ -46,7 +46,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add dashboard/data/picks.json dashboard/data/raw/us
+          git add dashboard/data/picks.json dashboard/data/picks_hist.json dashboard/data/raw/us
           if git diff --staged --quiet; then
             echo "No changes"; exit 0
           fi

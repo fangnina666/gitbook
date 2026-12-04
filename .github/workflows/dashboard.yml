@@ -2,6 +2,7 @@ name: Build dashboard data
 
 on:
   schedule:
+    # 主要由「每日報告調度」在 WaveScore 完成後直接觸發；下面是備援
     - cron: '30 10 * * 1-5'   # 台灣 18:30（盤後法人資料公布後）
     - cron: '30 23 * * 0-4'   # 台灣隔天 07:30（等夜間 WaveScore 跑完再更新一次）
   workflow_dispatch:

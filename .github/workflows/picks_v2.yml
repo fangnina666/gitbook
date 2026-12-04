@@ -1,0 +1,69 @@
+name: 新版算法 v2
+
+# 跟「報告回測與預測」（picks.yml）完全分開：只讀報告、價格與 stock_legal_info 的補充資料（data/extra），
+# 輸出 dashboard/data/picks_v2.json，不會動到原本的 picks.json。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'reports_his/result_*.md'
+      - 'dashboard/data/market.json'
+      - 'dashboard/build/build_picks_v2.py'
+      - '.github/workflows/picks_v2.yml'
+  schedule:
+    - cron: '10 23 * * *'     # 台灣 07:10（補充資料夜間更新、picks.yml 跑完之後）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: report-picks-v2
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+
+      - name: Checkout stock_legal_info（只取補充資料）
+        uses: actions/checkout@v4
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas pyarrow
+
+      - name: Build picks_v2.json
+        run: python dashboard/build/build_picks_v2.py --extra _src/stock_legal_info/data/extra
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/picks_v2.json
+          if git diff --staged --quiet; then
+            echo "No changes"; exit 0
+          fi
+          git commit -q -m "chore(dashboard): update v2 picks $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

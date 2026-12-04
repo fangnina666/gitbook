@@ -864,18 +864,133 @@
     $('rpPager').querySelectorAll('button').forEach((x) => x.addEventListener('click', () => { rp.page = +x.dataset.p; renderRpRecent(m); }));
   }
 
+  // ================================================================ 新版算法 v2（獨立資料 picks_v2.json，跟原本的報告回測分開）
+  const v2 = { h: '20' };
+  const V2_FAC = { track: '報告戰績', liq: '法人成交規模', cap: '市值', cons: '報告共識', rev: '月營收年增', revind: '營收年增（同業相比）', mom20: '近 20 日漲幅', turn: '成交金額', marg: '融資增加', fpct: '外資持股增加', pe: '本益比' };
+  async function renderV2() {
+    if (!S.v2) {
+      try { S.v2 = await getJSON('picks_v2.json'); }
+      catch (e) { $('v2Body').hidden = true; $('v2Pending').hidden = false; $('v2Pending').innerHTML = '<div class="empty">v2 資料還沒產生（picks_v2.json）。排程跑過一次後就會出現。</div>'; return; }
+    }
+    const D = S.v2;
+    $('v2Asof').textContent = `價格資料至 ${fmtD(D.meta.price_to)}`;
+    safe('v2Kpis', () => renderV2Kpis(D)); safe('chV2Curve', () => renderV2Cmp(D)); safe('chV2Quint', () => renderV2Quint(D));
+    safe('v2Adopt', () => renderV2Adopt(D)); safe('v2Fac', () => renderV2Fac(D)); safe('v2Today', () => renderV2Today(D));
+  }
+  function renderV2Kpis(D) {
+    const m = D.models[v2.h], o = D.v1_same_days[v2.h], t = m.top || {}, ot = o.top || {};
+    const ad = Object.keys(D.adopt_now[v2.h] || {});
+    const k = [
+      { k: '預測力 IC（v2／原本）', v: `${m.ic ?? '—'} ／ ${o.ic ?? '—'}`, c: 'sm', s: `v2 t=${m.ic_t} · 前半 ${m.ic1}／後半 ${m.ic2}` },
+      { k: `前 20% 對加權指數（${v2.h} 日）`, v: pct(t.avg), c: cls(t.avg), s: `原本模型 ${pct(ot.avg)} · 扣成本` },
+      { k: '前半段／後半段', v: `${pct(t.h1, 1)}／${pct(t.h2, 1)}`, c: 'sm', s: `原本 ${pct(ot.h1, 1)}／${pct(ot.h2, 1)}` },
+      { k: '前 20% 勝率', v: pct(m.top_win, 0).replace('+', ''), s: `${m.days} 個進場日 · ${fmtD(m.from)} 起` },
+      { k: '目前採用的因子', v: ad.length ? ad.map((x) => V2_FAC[x] || x).join('、') : '（歷史不足，等權）', c: 'sm', s: '每天依過去表現自動決定' },
+    ];
+    $('v2Kpis').innerHTML = k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c || ''}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
+  }
+  function renderV2Cmp(D) {
+    const b = base();
+    const rows = D.meta.hs.map((h) => ({ h, a: D.models[h], o: D.v1_same_days[h] }));
+    const line = (x) => { const t = x.top || {}; return `${pct(t.avg)} ${tval(t.t)}`; };
+    const cols = [
+      { h: '持有', v: (x) => `${x.h} 日`, cls: () => 'mono' },
+      { h: 'v2 IC', v: (x) => `${x.a.ic ?? '—'} <span class="muted small">(${x.a.ic1}／${x.a.ic2})</span>` },
+      { h: '原本 IC', v: (x) => `${x.o.ic ?? '—'} <span class="muted small">(${x.o.ic1}／${x.o.ic2})</span>` },
+      { h: 'v2 前 20% 對大盤', v: (x) => line(x.a), cls: (x) => cls(x.a.top?.avg) },
+      { h: '原本 前 20% 對大盤', v: (x) => line(x.o), cls: (x) => cls(x.o.top?.avg) },
+      { h: 'v2 前半／後半', v: (x) => `${pct(x.a.top?.h1)}／${pct(x.a.top?.h2)}` },
+      { h: 'v2＋大盤濾網', v: (x) => x.a.top_up ? `${pct(x.a.top_up.avg)}` : '—', cls: (x) => cls(x.a.top_up?.avg) },
+      { h: '上線後', v: (x) => x.a.live ? `${x.a.live.days} 天・${pct(x.a.live.avg)}` : '<span class="muted small">累積中</span>' },
+    ];
+    $('v2Cmp').innerHTML = table(cols, rows);
+    $('v2CmpNote').textContent = `括號內是前半段／後半段 IC · 從 ${fmtD(D.models[v2.h].from)} 起`;
+    const a = D.models[v2.h].curve, o = D.v1_same_days[v2.h].curve;
+    if (!a) { chart('chV2Curve').clear(); return; }
+    const dates = a.dates, idx = Object.fromEntries(dates.map((d, i) => [d, i]));
+    const al = (c, key) => { const out = new Array(dates.length).fill(null); if (c) c.dates.forEach((d, i) => { if (idx[d] !== undefined) out[idx[d]] = c[key][i]; }); return out; };
+    chart('chV2Curve').setOption({
+      textStyle: b.textStyle, legend: b.legend, tooltip: { ...b.tooltip, valueFormatter: (v) => isNum(v) ? fmt(v, 1) : '—' },
+      grid: { left: 8, right: 12, top: 30, bottom: 8, containLabel: true },
+      xAxis: xCat(b, dates.map(fmtD)), yAxis: yVal(b),
+      series: [
+        { type: 'line', name: 'v2 前 20%', data: al(a, 'eq'), showSymbol: false, lineStyle: { width: 2, color: rpColor(0) }, itemStyle: { color: rpColor(0) } },
+        { type: 'line', name: '原本模型 前 20%', data: al(o, 'eq'), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: rpColor(1) }, itemStyle: { color: rpColor(1) } },
+        { type: 'line', name: '加權指數', data: al(a, 'bench'), showSymbol: false, lineStyle: { width: 1.5, type: 'dashed', color: css('--s-bench') }, itemStyle: { color: css('--s-bench') } },
+      ],
+    }, true);
+    $('v2CurveNote').textContent = `v2 ${pct(a.ret)}（最大回撤 ${pct(a.mdd)}）；原本模型 ${pct(o?.ret)}（最大回撤 ${pct(o?.mdd)}）；加權指數 ${pct(a.bret)}。每天買進當天分數前 20%，各持有 ${v2.h} 日。`;
+  }
+  function renderV2Quint(D) {
+    const m = D.models[v2.h], b = base(), q = m.quint;
+    $('v2QuintNote').textContent = `${v2.h} 日 · 扣成本對加權指數`;
+    chart('chV2Quint').setOption({
+      textStyle: b.textStyle, tooltip: { ...b.tooltip, trigger: 'item', formatter: (p) => { const x = q[p.dataIndex]; return `第 ${x.q} 組<br>對加權指數 ${pct(x.avg)}<br>前半 ${pct(x.h1)}／後半 ${pct(x.h2)}`; } },
+      grid: { left: 8, right: 12, top: 20, bottom: 8, containLabel: true },
+      xAxis: xCat(b, q.map((x) => x.q === 1 ? '1 最低' : x.q === 5 ? '5 最高' : String(x.q))),
+      yAxis: yVal(b, 0, { scale: false, axisLabel: { color: b.text2, formatter: (v) => (v * 100).toFixed(1) + '%' } }),
+      series: [{ type: 'bar', barMaxWidth: 36, data: q.map((x) => ({ value: x.avg, itemStyle: { color: x.avg >= 0 ? css('--sb-up') : css('--sb-down'), borderRadius: x.avg >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4] } })), label: { show: true, position: 'top', color: b.text, formatter: (p) => pct(p.value) } }],
+    }, true);
+  }
+  function renderV2Adopt(D) {
+    const now = D.adopt_now[v2.h] || {}, sh = D.models[v2.h].adopt_share || {};
+    const rows = D.factors.map((f) => ({ f, w: now[f.id], s: sh[f.id] }));
+    $('v2Adopt').innerHTML = table([
+      { h: '因子', l: true, v: (x) => esc(x.f.name) },
+      { h: '現在', l: true, v: (x) => x.w === 1 ? '<span class="vd good">採用</span>' : x.w === -1 ? '<span class="vd bad">反向採用</span>' : (x.f.by_h[v2.h].days < D.meta.min_hist ? '<span class="vd meh">資料累積中</span>' : '<span class="muted small">未達門檻</span>') },
+      { h: '歷史上被採用的天數比例', v: (x) => isNum(x.s) ? pct(x.s, 0).replace('+', '') : '—' },
+    ], rows);
+  }
+  function renderV2Fac(D) {
+    const h = v2.h;
+    $('v2FacNote').textContent = `${h} 日 · 每個因子單獨排序`;
+    const cols = [
+      { h: '因子', l: true, v: (x) => `<b>${esc(x.name)}</b><div class="muted small">${esc(x.desc)}</div>`, cls: () => 'wrap' },
+      { h: '資料起點', v: (x) => x.by_h[h].from ? fmtD(x.by_h[h].from) : '—', cls: () => 'mono' },
+      { h: '天數', v: (x) => fmt(x.by_h[h].days) },
+      { h: 'IC', v: (x) => `${x.by_h[h].ic ?? '—'} ${tval(x.by_h[h].ic_t)}`, cls: (x) => cls(x.by_h[h].ic) },
+      { h: '前半／後半 IC', v: (x) => `${x.by_h[h].ic1 ?? '—'}／${x.by_h[h].ic2 ?? '—'}` },
+      { h: '前 20% 對大盤', v: (x) => pct(x.by_h[h].top?.avg), cls: (x) => cls(x.by_h[h].top?.avg) },
+      { h: '後 20% 對大盤', v: (x) => pct(x.by_h[h].bot?.avg), cls: (x) => cls(x.by_h[h].bot?.avg) },
+    ];
+    $('v2Fac').innerHTML = table(cols, D.factors);
+  }
+  function renderV2Today(D) {
+    const rows = D.today, h = v2.h, nm = (id) => (D.report_names || {})[id] || id;
+    if (!rows.length) { $('v2Today').innerHTML = '<div class="empty">沒有最新名單</div>'; return; }
+    const ds = [...new Set(rows.flatMap((x) => x.reports.map((r) => r.d)))].sort();
+    $('v2TodayNote').textContent = `報告日 ${ds.map(fmtDs).join('、')} · 共 ${rows.length} 檔 · ${h} 日分數`;
+    const sorted = rows.slice().sort((a, c) => (c.score[h] ?? -1) - (a.score[h] ?? -1));
+    const fp = (x, k) => isNum(x.fp?.[k]) ? x.fp[k] : '—';
+    const cols = [
+      { h: '分數', l: true, v: (x) => `<span class="scorebar"><i style="width:${Math.max(2, (x.score[h] ?? 0) * 0.6)}px"></i><b>${x.score[h] ?? '—'}</b></span>` },
+      { h: '股票', l: true, v: (x) => `<a class="stk" href="#stock/${x.c}">${x.c} ${esc(x.n || nameOf(x.c))}</a>` },
+      { h: '產業', l: true, v: (x) => esc(x.ind || '—') },
+      { h: '被哪些報告點名', l: true, cls: () => 'wrap', v: (x) => x.reports.map((r) => `<span class="rtag" title="${fmtD(r.d)} 第 ${r.rk} 名">${esc(nm(r.r))}・${esc(r.sub)}</span>`).join('') },
+      { h: '市值（億）', v: (x) => fmt(x.cap) },
+      { h: '營收年增（3 月平均）', v: (x) => isNum(x.rev) ? x.rev.toFixed(1) + '%' : '—', cls: (x) => cls(x.rev) },
+      { h: '5 日融資變化', v: (x) => isNum(x.marg) ? x.marg.toFixed(2) + '%' : '—' },
+      { h: '5 日外資持股變化', v: (x) => isNum(x.fpct) ? (x.fpct > 0 ? '+' : '') + x.fpct.toFixed(2) : '—' },
+      { h: '本益比', v: (x) => isNum(x.pe) ? x.pe.toFixed(1) : '—' },
+      { h: '戰績／規模／市值／營收 百分位', v: (x) => `<span class="mono small">${fp(x, 'track')}／${fp(x, 'liq')}／${fp(x, 'cap')}／${fp(x, 'rev')}</span>` },
+    ];
+    $('v2Today').innerHTML = table(cols, sorted);
+    $('v2TodayFoot').innerHTML = `分數 = 目前採用因子在這一期名單裡百分位的平均，再換成名單內百分位（100 = 最看好）。目前大盤${D.meta.mkt_up_now ? '在 20 日均線之上' : '<b class="down">在 20 日均線之下</b>'}。報告分組含「偏空」「反轉候選（風險）」等，請一併看標籤。<b>不是買賣訊號</b>。`;
+  }
+
   // ================================================================ 路由與事件
   let current = null;
   function route() {
     const h = location.hash.replace(/^#/, '') || 'overview';
     const [tab, arg] = h.split('/');
-    const t = ['overview', 'stock', 'backtest', 'reports'].includes(tab) ? tab : 'overview';
+    const t = ['overview', 'stock', 'backtest', 'reports', 'v2'].includes(tab) ? tab : 'overview';
     document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + t));
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === t));
     if (t === 'overview' && current !== 'overview') renderOverview();
     if (t === 'stock') renderStock(arg);
     if (t === 'backtest' && !bt.ran) { bt.ran = true; runBacktest(); }
     if (t === 'reports') renderReports().then(() => Object.values(charts).forEach((c) => c.resize()));
+    if (t === 'v2') renderV2().then(() => Object.values(charts).forEach((c) => c.resize()));
     current = t;
     setTimeout(() => Object.values(charts).forEach((c) => c.resize()), 0);
     window.scrollTo(0, 0);
@@ -894,6 +1009,7 @@
     if (current === 'stock') renderStock();
     if (current === 'backtest' && bt.ran) runBacktest();
     if (current === 'reports') renderReports();
+    if (current === 'v2') renderV2();
   }
 
   function bind() {
@@ -930,6 +1046,7 @@
     // 報告回測與預測
     seg('rpMarket', (d) => { rp.mk = d.k; renderReports(); });
     seg('rpH', (d) => { rp.h = d.h; renderReports(); });
+    seg('v2H', (d) => { v2.h = d.h; renderV2(); });
     $('rpCurveSel').addEventListener('change', (e) => { rp.curve = e.target.value; renderRpCurve(S.picks.markets[rp.mk]); });
     $('rpOnlyPass').addEventListener('change', () => renderRpToday(S.picks.markets[rp.mk]));
     $('rpRecentSel').addEventListener('change', (e) => { rp.recentR = e.target.value; rp.page = 0; renderRpRecent(S.picks.markets[rp.mk]); });

@@ -604,7 +604,7 @@
       return;
     }
     $('rpAsof').textContent = `價格資料至 ${fmtD(m.price_to)}`;
-    renderRpKpis(m); renderRpHoriz(m); renderRpTable(m); renderRpBar(m); renderRpCurve(m); renderRpToday(m); renderRpModel(m); renderRpRecent(m);
+    renderRpKpis(m); renderRpHoriz(m); renderRpFilt(m); renderRpTable(m); renderRpBar(m); renderRpCurve(m); renderRpToday(m); renderRpModel(m); renderRpRecent(m);
   }
 
   function renderRpKpis(m) {
@@ -663,6 +663,52 @@
     const hs = rows.filter((x) => x.bb.h_sig).map((x) => `${x.r.name} ${x.bb.h_sig} 日`).join('、');
     $('rpHorizNote').textContent = (tw ? `不扣成本時，訊號最強的天數各不相同（${hs}），代表各報告發酵速度不同。` : '') +
       `但每次進出要付 ${(m.cost * 100).toFixed(2)}% 成本，抱得短，成本就吃掉大部分優勢，所以扣成本後最好的天數都偏長。60 日只有約 4 段不重疊的期間，樣本太少，只顯示不參與挑選。左圖是選股力的 t 值（越高代表越不像運氣，最高點就是發酵最完整的天數）；右圖是扣成本後的勝率。滑鼠移過去可看每個點的數字。`;
+  }
+
+  function renderRpFilt(m) {
+    const R = m.rule, C = m.combo, h = rp.h, b = base();
+    if (!R || !C) { $('rpFilt').innerHTML = '<div class="empty">尚無資料</div>'; return; }
+    const tw = rp.mk === 'tw';
+    $('rpFiltNote').textContent = `${h} 個交易日 · 規則訂定日 ${fmtD(R.date)}`;
+    $('rpFiltState').innerHTML = `目前（${fmtD(R.asof)}）${m.bench}${R.mkt_up_now ? '<b class="up">在 20 日均線之上</b>，大盤濾網允許進場' : '<b class="down">在 20 日均線之下</b>，大盤濾網建議暫停新進場'}。` +
+      (tw ? `「大型股」= 近 20 日法人買賣金額排全市場前 ${Math.round((1 - R.big_pct) * 100)}%。` : '美股沒有法人資料，只有大盤濾網。');
+    const rows = [];
+    const add = (grp, name, v, label, st) => rows.push({ grp, name, v, label, a: st.all[h], l: st.live[h] });
+    for (const [v, label] of R.variants) add(true, '全部報告合併', v, label, C[v].stats);
+    for (const r of m.reports) if (r.fstats) for (const [v, label] of R.variants) add(false, r.name, v, label, r.fstats[v]);
+    const cols = [
+      { h: '報告', l: true, v: (x) => x.v === 'raw' ? `<b>${esc(x.name)}</b>` : '', cls: (x) => x.grp ? '' : '' },
+      { h: '篩選', l: true, v: (x) => esc(x.label) },
+      { h: '筆數', v: (x) => x.a ? fmt(x.a.n) : '—' },
+      { h: '淨報酬', v: (x) => x.a ? pct(x.a.avg) : '—', cls: (x) => cls(x.a?.avg) },
+      { h: '勝率', v: (x) => x.a ? pct(x.a.win, 0).replace('+', '') : '—' },
+      { h: `對${m.bench}`, v: (x) => x.a ? `${pct(x.a.exc)} ${tval(x.a.t)}` : '—', cls: (x) => cls(x.a?.exc) },
+      { h: '前半段／後半段', v: (x) => x.a ? `${pct(x.a.h1)}／${pct(x.a.h2)}` : '—' },
+      { h: '上線後（筆數・對大盤）', v: (x) => x.l ? `${fmt(x.l.n)} 筆・${pct(x.l.exc)}` : '<span class="muted small">累積中</span>', cls: (x) => cls(x.l?.exc) },
+    ];
+    $('rpFilt').innerHTML = table(cols, rows);
+    $('rpFilt').querySelectorAll('tbody tr').forEach((tr, i) => rows[i].v === 'raw' && tr.classList.add('grp'));
+    // 合併資金曲線
+    const ser = [];
+    let dates = null;
+    R.variants.forEach(([v, label], i) => {
+      const c = C[v].curve; if (!c) return;
+      if (!dates || c.dates.length > dates.length) dates = c.dates;
+      ser.push({ v, label, c, color: rpColor(i) });
+    });
+    if (!dates) return;
+    const idx = Object.fromEntries(dates.map((d, i) => [d, i]));
+    const align = (c, key) => { const out = new Array(dates.length).fill(null); c.dates.forEach((d, i) => { if (idx[d] !== undefined) out[idx[d]] = c[key][i]; }); return out; };
+    const base0 = C.raw.curve;
+    const series = ser.map((x) => ({ type: 'line', name: x.label, data: align(x.c, 'eq'), showSymbol: false, connectNulls: true, lineStyle: { width: x.v === 'raw' ? 1.5 : 2, color: x.color }, itemStyle: { color: x.color } }));
+    series.push({ type: 'line', name: m.bench, data: align(base0, 'bench'), showSymbol: false, lineStyle: { width: 1.5, type: 'dashed', color: css('--s-bench') }, itemStyle: { color: css('--s-bench') } });
+    chart('chRpFilt').setOption({
+      textStyle: b.textStyle, legend: b.legend, tooltip: { ...b.tooltip, valueFormatter: (v) => isNum(v) ? fmt(v, 1) : '—' },
+      grid: { left: 8, right: 12, top: 30, bottom: 8, containLabel: true },
+      xAxis: xCat(b, dates.map(fmtD)), yAxis: yVal(b), series,
+    }, true);
+    const f = C[R.variants[R.variants.length - 1][0]].curve;
+    $('rpFiltFoot').textContent = `起點 = 100，扣成本。原始 ${pct(base0.ret)}（最大回撤 ${pct(base0.mdd)}）；${R.variants[R.variants.length - 1][1]} ${pct(f?.ret)}（最大回撤 ${pct(f?.mdd)}）；${m.bench} ${pct(base0.bret)}。大盤濾網關閉時那幾天不進新部位，所以曲線會走平。篩選門檻是看過歷史才定的，請以「上線後」欄位的累積結果為準。`;
   }
 
   function renderRpTable(m) {
@@ -730,7 +776,9 @@
   }
 
   function renderRpToday(m) {
-    const rows = m.today || [];
+    const onlyPass = $('rpOnlyPass').checked;
+    const passes = (x) => (rp.mk !== 'tw' || x.big) && x.up !== false;
+    const rows = (m.today || []).filter((x) => !onlyPass || passes(x));
     if (!m.models || !rows.length) { $('rpToday').innerHTML = '<div class="empty">樣本還不夠，無法打分</div>'; $('rpTodayNote').textContent = ''; $('rpTodayFoot').textContent = ''; return; }
     const q = (x) => (rpModel(m, String(x.h)) || { quint: [] }).quint[x.qk - 1] || {};
     const ds = [...new Set(rows.flatMap((x) => x.reports.map((r) => r.d)))].sort();
@@ -740,6 +788,7 @@
       { h: '股票', l: true, v: (x) => stkCell(x.c, x.n) },
       { h: '被哪些報告點名', l: true, cls: () => 'wrap', v: (x) => x.reports.map((r) => `<span class="rtag" title="${fmtD(r.d)} 第 ${r.rk} 名">${esc(rpName(r.r))}・${esc(r.sub)}</span>`).join('') },
       { h: '建議持有', v: (x) => `${x.h} 日`, cls: () => 'mono' },
+      { h: '篩選', l: true, v: (x) => (rp.mk === 'tw' ? (x.big ? '<span class="vd good">大型股</span>' : '<span class="vd meh">非大型</span>') : '') + (x.up === false ? ' <span class="vd bad">大盤偏弱</span>' : '') },
       { h: '共識', v: (x) => x.cons },
       { h: '近 5 日漲幅', v: (x) => pct(x.mom5, 1), cls: (x) => cls(x.mom5) },
     ];
@@ -882,6 +931,7 @@
     seg('rpMarket', (d) => { rp.mk = d.k; renderReports(); });
     seg('rpH', (d) => { rp.h = d.h; renderReports(); });
     $('rpCurveSel').addEventListener('change', (e) => { rp.curve = e.target.value; renderRpCurve(S.picks.markets[rp.mk]); });
+    $('rpOnlyPass').addEventListener('change', () => renderRpToday(S.picks.markets[rp.mk]));
     $('rpRecentSel').addEventListener('change', (e) => { rp.recentR = e.target.value; rp.page = 0; renderRpRecent(S.picks.markets[rp.mk]); });
 
     $('themeBtn').addEventListener('click', () => {

@@ -229,6 +229,14 @@
           <p class="muted small" id="rpHorizNote"></p>
         </div>
         <div class="card">
+          <div class="card-head"><h2>篩選優化：大型股＋大盤濾網</h2><span class="muted small" id="rpFiltNote"></span></div>
+          <div id="rpFiltState" class="note small"></div>
+          <div id="rpFilt" class="tbl-wrap"></div>
+          <div class="card-head" style="margin-top:12px"><h3 class="small muted">全部報告合併、每天照單買進持有 20 日的資金曲線</h3></div>
+          <div id="chRpFilt" class="chart short"></div>
+          <p class="muted small" id="rpFiltFoot"></p>
+        </div>
+        <div class="card">
           <div class="card-head"><h2>各報告選股的歷史表現</h2><span class="muted small" id="rpTblNote"></span></div>
           <div id="rpTable" class="tbl-wrap"></div>
           <p class="muted small" id="rpLegend"></p>
@@ -247,7 +255,9 @@
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>最新一期選股預測</h2><span class="muted small" id="rpTodayNote"></span></div>
+          <div class="card-head"><h2>最新一期選股預測</h2>
+            <div class="ctrls"><span class="muted small" id="rpTodayNote"></span><label class="small"><input type="checkbox" id="rpOnlyPass" /> 只看通過篩選</label></div>
+          </div>
           <div id="rpToday" class="tbl-wrap"></div>
           <p class="muted small" id="rpTodayFoot"></p>
         </div>
@@ -279,6 +289,7 @@
             <li><b>兩種比較基準</b>：「對大盤」= 扣成本後報酬 − 加權指數（實際操作有沒有贏大盤）；「選股力」= 扣成本前報酬 − 全市場等權平均（挑的股票有沒有比隨便挑一檔好）。這段期間加權指數被權值股大幅拉高、一般個股平均幾乎沒漲，所以兩者差很多。</li>
             <li><b>顯著性</b>：先把同一天進場的股票平均，再算 t 值；持有期重疊，所以有效樣本數用「天數÷持有天數」。|t|≥2 且前後半段方向一致才標「顯著」。</li>
             <li><b>最佳持有天數</b>：比較各持有天數「扣成本後贏全市場等權平均」的 t 值（t 值已考慮持有越久波動越大、樣本重疊越多），取最高者；另外用「只看前半段資料挑天數，再看後半段表現」檢查是不是碰巧。不重疊的持有期少於 6 段的天數（目前是 60 日，只有約 4 段）只顯示、不參與挑選。「訊號最強」則是不扣成本時的最佳天數，代表選股訊號本身多久發酵完。</li>
+            <li><b>篩選規則（2026-12-04 訂定）</b>：「大型股」= 近 20 日外資＋投信平均買賣金額在當天全市場排前 10%（資料沒有成交量，用法人金額近似；每天只用當天以前的資料排名）；「大盤偏多」= 加權指數收盤在 20 日均線之上（美股用 SPY）。門檻是看過這段歷史後才定的，所以歷史數字偏樂觀；12/04 之後的點名另外列在「上線後」，那才是真正沒看過的驗證，需要累積幾個月才有意義。</li>
             <li><b>資金曲線</b>：每天把當天名單等權買進、各持有「該報告的最佳天數」，資金分成同樣份數輪流投入（沒訊號的那份放現金），扣成本。</li>
             <li><b>預測模型</b>：脊迴歸（ridge），輸入只有「這檔被哪幾份報告的哪一組點名」，每個持有天數各訓練一個，目標是該天數的選股超額；最新一期的每檔股票用「點名它的報告」的最佳持有天數那個模型打分。採走勢前推：每 10 個交易日重訓一次，只用當時已經出場、知道結果的樣本，再預測接下來的名單；上面的驗證數字全是這種樣本外結果。近 5／20 日漲幅、波動度、法人買超天數、跨報告共識數也測過，樣本外沒有穩定預測力（後半段甚至反向），所以沒放進模型，只在表格列出供參考。注意：「選哪些特徵」這個決定本身看過整段資料，仍有些許事後選擇偏誤。</li>
             <li><b>分數</b>：在最新一期所有被點名的股票裡排百分位（100 = 模型最看好）。旁邊的「歷史同組表現」是過去樣本外同一個五分組的實際平均，比單一預測值可靠。</li>

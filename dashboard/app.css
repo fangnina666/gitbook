@@ -18,6 +18,8 @@
   --s-it: #f47230;      /* 投信 */
   --s-dealer: #8b5cf6;  /* 自營 */
   --s-bench: #8a94a6;   /* 大盤 */
+  /* 各報告點名（個股圖時間軸） */
+  --r-stealth: #257de0; --r-flows: #f47230; --r-broker: #00b894; --r-reco: #f2a600; --r-wave: #ee7fac; --r-v2: #8b5cf6;
   --sb-radius: 12px;
   --sb-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 16px rgba(16, 24, 40, .06);
   color-scheme: light;
@@ -39,6 +41,7 @@
   --s-it: #e76624;
   --s-dealer: #9a6cf3;
   --s-bench: #7d889b;
+  --r-stealth: #338ced; --r-flows: #e76624; --r-broker: #00a888; --r-reco: #d28e05; --r-wave: #e24d8b; --r-v2: #9a6cf3;
   --sb-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 16px rgba(0, 0, 0, .25);
   color-scheme: dark;
 }
@@ -212,3 +215,5 @@ td a.stk { font-weight: 600; }
 #tab-reports h3.small { font-weight: 500; margin: 8px 0 0; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
 .kpi .v.sm { font-size: 1.05rem !important; white-space: normal !important; }
+
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }

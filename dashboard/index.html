@@ -41,6 +41,7 @@
       <a href="#stock" data-tab="stock" role="tab">個股分析</a>
       <a href="#backtest" data-tab="backtest" role="tab">回測</a>
       <a href="#reports" data-tab="reports" role="tab">報告回測與預測</a>
+      <a href="#v2" data-tab="v2" role="tab">新版算法 v2</a>
     </nav>
     <div class="right">
       <span id="updated" class="muted small"></span>
@@ -293,6 +294,60 @@
             <li><b>資金曲線</b>：每天把當天名單等權買進、各持有「該報告的最佳天數」，資金分成同樣份數輪流投入（沒訊號的那份放現金），扣成本。</li>
             <li><b>預測模型</b>：脊迴歸（ridge），輸入只有「這檔被哪幾份報告的哪一組點名」，每個持有天數各訓練一個，目標是該天數的選股超額；最新一期的每檔股票用「點名它的報告」的最佳持有天數那個模型打分。採走勢前推：每 10 個交易日重訓一次，只用當時已經出場、知道結果的樣本，再預測接下來的名單；上面的驗證數字全是這種樣本外結果。近 5／20 日漲幅、波動度、法人買超天數、跨報告共識數也測過，樣本外沒有穩定預測力（後半段甚至反向），所以沒放進模型，只在表格列出供參考。注意：「選哪些特徵」這個決定本身看過整段資料，仍有些許事後選擇偏誤。</li>
             <li><b>分數</b>：在最新一期所有被點名的股票裡排百分位（100 = 模型最看好）。旁邊的「歷史同組表現」是過去樣本外同一個五分組的實際平均，比單一預測值可靠。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 新版算法 v2（跟原本的報告回測分開） ================= -->
+    <section id="tab-v2" class="tab" hidden>
+      <div class="section-head">
+        <h1>新版算法 v2 <span id="v2Asof" class="muted"></span></h1>
+        <div class="ctrls">
+          <div class="seg" id="v2H"><span class="seg-label">持有</span><button data-h="5">5 日</button><button data-h="10">10</button><button data-h="20" class="on">20</button></div>
+        </div>
+      </div>
+      <div class="note warn small">⚠️ 這是<b>另外一套</b>實驗中的選股排序，結果跟「報告回測與預測」分開，原本的回測與預測沒有任何改動。全是歷史統計，<b>不是投資建議</b>。融資、外資持股、成交金額、本益比只從 2026/11 開始有資料，目前還無法驗證。</div>
+      <div id="v2Pending" class="card" hidden></div>
+      <div id="v2Body">
+        <div class="kpis" id="v2Kpis"></div>
+        <div class="card">
+          <div class="card-head"><h2>v2 跟原本模型比較（同一段時間）</h2><span class="muted small" id="v2CmpNote"></span></div>
+          <div id="v2Cmp" class="tbl-wrap"></div>
+          <div class="card-head" style="margin-top:12px"><h3 class="small muted">每天買分數前 20%、持有期間輪流投入的資金曲線（扣成本，起點 = 100）</h3></div>
+          <div id="chV2Curve" class="chart short"></div>
+          <p class="muted small" id="v2CurveNote"></p>
+        </div>
+        <div class="grid2">
+          <div class="card">
+            <div class="card-head"><h2>v2 分數五分組</h2><span class="muted small" id="v2QuintNote"></span></div>
+            <div id="chV2Quint" class="chart short"></div>
+            <p class="muted small">每天把報告點名的股票依 v2 分數分 5 組，看之後的實際報酬減加權指數（扣成本）。分數越高的組越好，代表排序有用；但最高組仍不一定贏大盤。</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>目前採用的因子</h2><span class="muted small">逐步向前自動決定</span></div>
+            <div id="v2Adopt"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>各因子單獨測試</h2><span class="muted small" id="v2FacNote"></span></div>
+          <div id="v2Fac" class="tbl-wrap"></div>
+          <p class="muted small">IC = 每天「因子排名」跟「之後選股超額（對全市場等權平均、未扣成本）排名」的相關係數，正的代表因子越高、之後越好；|t| ≥ 2 而且前後半段同方向才比較可信。「前 20%」= 只買候選池裡該因子最高的 20%，扣成本後對加權指數的平均超額。</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>最新一期 v2 排名</h2><span class="muted small" id="v2TodayNote"></span></div>
+          <div id="v2Today" class="tbl-wrap"></div>
+          <p class="muted small" id="v2TodayFoot"></p>
+        </div>
+        <div class="card method small">
+          <h2>v2 計算方式與限制</h2>
+          <ul>
+            <li><b>候選池</b>：跟原本一樣，是各份台股報告每天點名的股票（美股沒有補充資料，v2 只做台股），進場時點、成本（0.585%）、比較基準都相同，所以兩套可以直接比較。</li>
+            <li><b>因子</b>：報告戰績、法人成交規模、市值、報告共識、月營收年增（含同產業相比）、近 20 日漲幅，以及 2026/11 起才有的成交金額、融資變化、外資持股變化、本益比。每個因子在當天候選池裡換算成百分位。</li>
+            <li><b>不由人挑因子</b>：每個進場日只看「已經出場」的過去資料，某因子每日 IC 的 t 值 ≥ 1 才採用（≤ −1 就反過來用），而且至少要有 40 個進場日的紀錄；v2 分數 = 採用因子百分位的平均，不訓練權重。上面的驗證數字只算「已經有足夠歷史、逐步決定」的日子。</li>
+            <li><b>避免偷看未來</b>：月營收在次月 11 日之後才算公布；成交、融資、外資持股都只用訊號日（含）以前的資料。市值用「最新發行股數 × 當時收盤價」回推，發行股數的變化屬於小幅偷看。</li>
+            <li><b>同產業相比</b>：營收年增另外算一個「減去同產業當月中位數」的版本，避免整個族群一起成長時全部擠進前面。</li>
+            <li><b>限制</b>：樣本約一年、候選池每天約 50 檔，因子之間高度相關（市值和法人成交規模幾乎是同一件事）。2026/12/04 之後的選股另外統計成「上線後」，那才是真正沒看過的驗證，需要累積幾個月。</li>
           </ul>
         </div>
       </div>

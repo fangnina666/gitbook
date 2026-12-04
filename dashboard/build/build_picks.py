@@ -39,8 +39,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import report_parsers as RP  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-HORIZONS = (1, 5, 20)
-MAIN_H = 5
+HORIZONS = (1, 3, 5, 10, 20, 60)     # 回測的持有天數（交易日）
+RECENT_H = (1, 5, 20)                # 「近期點名」表格列出的持有天數
+MAIN_H = 5                           # 沒有足夠資料決定最佳持有天數時的預設
+MIN_DAYS_BEST = 40                   # 一個持有天數至少要有幾個進場日，才列入「最佳持有天數」比較
+MIN_INDEP = 6                        # 且至少要有幾段「不重疊」的持有期（進場日數 ÷ 持有天數），太少就不參與挑選
 COST = {"tw": 0.00585, "us": 0.001}   # 來回成本：台股手續費 0.1425%×2 + 證交稅 0.3%；美股約 0.1%
 BENCH_NAME = {"tw": "加權指數", "us": "S&P 500 (SPY)"}
 RECENT_DAYS = 20                       # 「近期選股表現」保留幾個交易日
@@ -328,11 +331,14 @@ def summarize(rows, h):
     sel = np.array([r["net"] + r["cost"] - r["ref"] for r in rows])
     days, t, h1, h2 = _cohort_t(rows, lambda r: r["net"] - r["bench"], h)
     _, ts, s1, s2 = _cohort_t(rows, lambda r: r["net"] + r["cost"] - r["ref"], h)
+    _, tn, n1, n2 = _cohort_t(rows, lambda r: r["net"] - r["ref"], h)
+    seln = np.array([r["net"] - r["ref"] for r in rows])
     return {
         "n": int(len(rows)), "days": int(days),
         "avg": r4(net.mean()), "med": r4(np.median(net)), "win": r4((net > 0).mean(), 3),
         "exc": r4(exc.mean()), "beat": r4((exc > 0).mean(), 3), "t": r4(t, 2), "h1": r4(h1), "h2": r4(h2),
         "sel": r4(sel.mean()), "sbeat": r4((sel > 0).mean(), 3), "ts": r4(ts, 2), "s1": r4(s1), "s2": r4(s2),
+        "seln": r4(seln.mean()), "tn": r4(tn, 2), "n1": r4(n1), "n2": r4(n2),
         "best": r4(net.max()), "worst": r4(net.min()),
     }
 
@@ -352,6 +358,41 @@ def verdict(st, k="t", a="h1", b="h2", what="大盤"):
     if t <= -1:
         return f"略輸{what}（證據弱）"
     return f"跟{what}差不多"
+
+
+def best_horizon(st_by_h):
+    """挑最佳持有天數，並用「前半段挑、後半段驗」檢查是不是碰巧。
+
+    比較的是「扣成本後贏全市場等權平均」的 t 值（美股是贏 S&P 500）：
+    t 值已經考慮持有越久波動越大、樣本越重疊，不會單純因為抱得久就勝出。
+    回傳 dict(h, t, h_first, oos, stable, note)。
+    """
+    cand = {h: st for h, st in st_by_h.items()
+            if st and st["days"] >= MIN_DAYS_BEST and st["days"] / h >= MIN_INDEP and st.get("tn") is not None}
+    if not cand:
+        return {"h": MAIN_H, "t": None, "h_first": None, "oos": None, "stable": False, "note": "樣本不足",
+                "h_sig": None, "t_sig": None}
+    best = max(cand, key=lambda h: cand[h]["tn"])
+    # 只看前半段：平均 ÷ √h 近似 t 值的比較（標準差大約隨 √h 增加）
+    first = {h: st["n1"] / math.sqrt(h) for h, st in cand.items() if st.get("n1") is not None}
+    h_first = max(first, key=first.get) if first else None
+    oos = cand[h_first]["n2"] if h_first else None
+    t = cand[best]["tn"]
+    stable = bool(h_first is not None and oos is not None and oos > 0 and t > 0
+                  and cand[best]["n1"] and cand[best]["n2"] and cand[best]["n1"] > 0 and cand[best]["n2"] > 0)
+    if t <= 0:
+        note = "每個持有天數扣成本後都輸市場平均"
+    elif t < 2:
+        note = "最好的持有天數也只是略勝，證據弱"
+    else:
+        note = "扣成本後明顯勝過市場平均"
+    if t > 0:
+        note += "；前後半段一致" if stable else "；前後半段不一致，可能是碰巧"
+    # 「訊號最強」的天數：不扣成本、對等權平均的 t 值（看選股訊號本身多久發酵完）
+    sig = {h: st for h, st in cand.items() if st.get("ts") is not None}
+    h_sig = max(sig, key=lambda h: sig[h]["ts"]) if sig else None
+    return {"h": int(best), "t": t, "h_first": h_first, "oos": oos, "stable": stable, "note": note,
+            "h_sig": h_sig, "t_sig": sig[h_sig]["ts"] if h_sig else None}
 
 
 def calendar_curve(px: Prices, entries, h: int, cost: float):
@@ -559,6 +600,7 @@ def build_market(market, px, flows, picks, meta, names):
     units_map = {}     # (e, code) → unit
     recent = []
     latest_rows = []
+    best_by_rid = {}
     for rid in rids:
         days = picks[rid]
         stats = {}
@@ -588,9 +630,18 @@ def build_market(market, px, flows, picks, meta, names):
                             n_used += h == 1
         for sub in ["全部"] + sub_order:
             stats[sub] = {str(h): summarize(rows_by[sub][h], h) for h in HORIZONS}
-            stats[sub]["verdict"] = verdict(stats[sub][str(MAIN_H)])
-            stats[sub]["verdict_sel"] = verdict(stats[sub][str(MAIN_H)], "ts", "s1", "s2", "隨機選股")
-        curve = calendar_curve(px, {e: list(dict.fromkeys(c)) for e, c in entries.items()}, MAIN_H, cost)
+            for h in HORIZONS:
+                st = stats[sub][str(h)]
+                if st:
+                    st["vd"] = verdict(st)
+                    st["vds"] = verdict(st, "ts", "s1", "s2", "隨機選股")
+            stats[sub]["best"] = best_horizon({h: stats[sub][str(h)] for h in HORIZONS})
+        bh = stats["全部"]["best"]["h"]
+        best_by_rid[rid] = stats["全部"]["best"]
+        ent = {e: list(dict.fromkeys(c)) for e, c in entries.items()}
+        curve = calendar_curve(px, ent, bh, cost)
+        if curve:
+            curve["h"] = bh
         last = days[-1] if days else None
         reports.append({
             **meta[rid], "subs": ["全部"] + sub_order, "stats": stats, "curve": curve,
@@ -605,85 +656,99 @@ def build_market(market, px, flows, picks, meta, names):
                 continue
             e = px.first_after(d)
             for p in plist:
-                rz = {h: realize(px, p["code"], e, h, cost) for h in HORIZONS}
+                rz = {h: realize(px, p["code"], e, h, cost) for h in set(RECENT_H) | {MAIN_H}}
                 td = to_date(px, p["code"], e, cost)
                 recent.append([
                     rid, d, p["code"], p["sub"], p["rank"], px.dates[e] if e is not None else None,
-                    *[r4(rz[h][0]) if rz[h] else None for h in HORIZONS],
+                    *[r4(rz[h][0]) if rz[h] else None for h in RECENT_H],
                     r4(rz[MAIN_H][0] - rz[MAIN_H][1]) if rz[MAIN_H] else None,
                     r4(td[0]) if td else None, r4(td[0] - td[1]) if td else None, td[2] if td else None,
                 ])
         if last:
             latest_rows.append((rid, last))
 
-    # ---- 預測模型（以「進場日 × 股票」為一筆）
+    # ---- 預測模型（以「進場日 × 股票」為一筆），每個持有天數各訓練一個
     units = list(units_map.values())
-    cons = defaultdict(int)
-    for u in units:
-        cons[(u["e"], u["code"])] = len({k.split(":")[0] for k in u["subs"]})
     for u in units:
         f = features(px, flows, u["code"], u["s"]) or {}
         u.update(f)
-        u["consensus"] = cons[(u["e"], u["code"])]
-        rz = realize(px, u["code"], u["e"], MAIN_H, cost)
-        # 模型目標：選股超額（扣成本前報酬 − 等權市場），只比「同一天裡哪檔比較好」，不受大盤漲跌影響
-        u["y"] = (rz[0] + cost - rz[2]) if rz else None
-        u["net"], u["bx"] = (rz[0], rz[0] - rz[1]) if rz else (None, None)
+        u["consensus"] = len({k.split(":")[0] for k in u["subs"]})
+        u["Y"] = {}
+        for h in HORIZONS:
+            rz = realize(px, u["code"], u["e"], h, cost)
+            # 模型目標：選股超額（扣成本前報酬 − 等權市場），只比「同一天裡哪檔比較好」，不受大盤漲跌影響
+            u["Y"][h] = (rz[0] + cost - rz[2], rz[0], rz[0] - rz[1]) if rz else None
     sub_keys = sorted({k for u in units for k in u["subs"]})
-    oos, final = walk_forward(px, units, sub_keys)
-    ev = evaluate(oos)
-    model = None
-    if ev and final:
-        beta, mu, sd = final
-        names_x = ["截距"] + NUM_FEATS + sub_keys
-        model = {**ev, "coef": {k: r4(v, 5) for k, v in zip(names_x, beta.tolist())},
-                 "from": px.dates[min(u["e"] for u in oos)] if oos else None}
+    models, finals = {}, {}
+    for h in HORIZONS:
+        for u in units:
+            y = u["Y"][h]
+            u["y"], u["net"], u["bx"] = y if y else (None, None, None)
+        oos, final = walk_forward(px, units, sub_keys, h=h)
+        ev = evaluate(oos, h=h)
+        if ev and final:
+            beta = final[0]
+            names_x = ["截距"] + NUM_FEATS + sub_keys
+            models[str(h)] = {**ev, "h": h, "coef": {k: r4(v, 5) for k, v in zip(names_x, beta.tolist())},
+                              "from": px.dates[min(u["e"] for u in oos)] if oos else None}
+            finals[h] = final
+            log(f"   [{market}] {h:>2} 日模型樣本外 IC {ev['ic']} (t={ev['ic_t']})")
 
     # ---- 最新一期選股打分（每份報告最新一份；進場日可能還沒到）
+    # 每檔股票用「點名它的報告」的最佳持有天數；被多份報告點名時，用其中 t 值最高那份的持有天數
     today = []
-    if model:
-        beta, mu, sd = final
-        groups = {}
-        for rid, (d, plist, fname) in latest_rows:
-            # 只拿最近 7 天內的報告來打分，太舊的不算「今日」
-            if px.dates and d < px.dates[max(0, px.N - 6)]:
-                continue
-            s = px.last_upto(d)
-            for p in plist:
-                g = groups.get(p["code"])
-                if g is None:
-                    g = groups[p["code"]] = {"code": p["code"], "subs": set(), "s": s, "reports": []}
-                g["subs"].add(f"{rid}:{p['sub']}")
-                g["s"] = max(g["s"], s)
-                g["reports"].append({"r": rid, "sub": p["sub"], "rk": p["rank"], "d": d})
-        rows = []
-        for g in groups.values():
-            f = features(px, flows, g["code"], g["s"]) or {}
-            g.update(f)
-            g["consensus"] = len({k.split(":")[0] for k in g["subs"]})
-            rows.append(g)
-        if rows:
-            X, _, _ = design(rows, sub_keys, mu, sd)
-            preds = X @ beta
-            pr = np.round(preds, 7)
-            # 平均名次（同分同名次），0 = 最低
-            order = [float((pr < v).sum() + ((pr == v).sum() - 1) / 2) for v in pr]
-            for g, pv, rk in zip(rows, preds, order):
-                # 分數 = 在這一期名單裡的百分位；對應的五分組就用歷史樣本外同一組的實際表現
-                pct = int(round(100 * rk / max(1, len(rows) - 1)))
-                qk = min(4, int(rk * 5 / len(rows)))
-                today.append({
-                    "c": g["code"], "n": names.get(g["code"], ""), "score": pct, "pred": r4(pv, 5),
-                    "qk": qk + 1, "cons": g["consensus"], "reports": g["reports"],
-                    "mom5": r4(g.get("mom5")), "mom20": r4(g.get("mom20")),
-                    "inst5": None if g.get("inst5") is None or not np.isfinite(g.get("inst5")) else int(g["inst5"]),
-                    "asof": px.dates[g["s"]] if g["s"] is not None and g["s"] >= 0 else None,
-                })
-        today.sort(key=lambda x: -x["pred"])
+    groups = {}
+    for rid, (d, plist, fname) in latest_rows:
+        # 只拿最近 7 天內的報告來打分，太舊的不算「今日」
+        if px.dates and d < px.dates[max(0, px.N - 6)]:
+            continue
+        s = px.last_upto(d)
+        for p in plist:
+            g = groups.get(p["code"])
+            if g is None:
+                g = groups[p["code"]] = {"code": p["code"], "subs": set(), "s": s, "reports": []}
+            g["subs"].add(f"{rid}:{p['sub']}")
+            g["s"] = max(g["s"], s)
+            g["reports"].append({"r": rid, "sub": p["sub"], "rk": p["rank"], "d": d})
+    rows = list(groups.values())
+    for g in rows:
+        g.update(features(px, flows, g["code"], g["s"]) or {})
+        g["consensus"] = len({k.split(":")[0] for k in g["subs"]})
+        rids_g = {r["r"] for r in g["reports"]}
+        top = max(rids_g, key=lambda r: best_by_rid.get(r, {}).get("t") or -99)
+        h = best_by_rid.get(top, {}).get("h", MAIN_H)
+        g["h"] = h if h in finals else (MAIN_H if MAIN_H in finals else None)
+        g["h_from"] = top
+    scored = {}
+    for h, (beta, mu, sd) in finals.items():
+        if not rows:
+            break
+        X, _, _ = design(rows, sub_keys, mu, sd)
+        preds = X @ beta
+        pr = np.round(preds, 7)
+        # 平均名次（同分同名次），0 = 最低；分數 = 在這一期名單裡的百分位
+        order = [float((pr < v).sum() + ((pr == v).sum() - 1) / 2) for v in pr]
+        for g, pv, rk in zip(rows, preds, order):
+            scored[(g["code"], h)] = (float(pv), int(round(100 * rk / max(1, len(rows) - 1))), min(4, int(rk * 5 / len(rows))) + 1)
+    for g in rows:
+        h = g["h"]
+        if h is None:
+            continue
+        pv, pct, qk = scored[(g["code"], h)]
+        today.append({
+            "c": g["code"], "n": names.get(g["code"], ""), "h": h, "h_from": g["h_from"],
+            "score": pct, "pred": r4(pv, 5), "qk": qk,
+            "scores": {str(hh): scored[(g["code"], hh)][1] for hh in finals},
+            "cons": g["consensus"], "reports": g["reports"],
+            "mom5": r4(g.get("mom5")), "mom20": r4(g.get("mom20")),
+            "inst5": None if g.get("inst5") is None or not np.isfinite(g.get("inst5")) else int(g["inst5"]),
+            "asof": px.dates[g["s"]] if g["s"] is not None and g["s"] >= 0 else None,
+        })
+    today.sort(key=lambda x: (-x["score"], -x["cons"]))
     return {
         "bench": BENCH_NAME[market], "cost": cost, "price_from": px.dates[0], "price_to": px.dates[-1],
-        "reports": reports, "model": model, "today": today,
-        "recent_fields": ["r", "d", "c", "sub", "rk", "ed"] + [f"r{h}" for h in HORIZONS] + [f"x{MAIN_H}", "rt", "xt", "nt"],
+        "reports": reports, "models": models, "today": today,
+        "recent_fields": ["r", "d", "c", "sub", "rk", "ed"] + [f"r{h}" for h in RECENT_H] + [f"x{MAIN_H}", "rt", "xt", "nt"],
         "recent": recent,
     }
 
@@ -726,22 +791,18 @@ def main():
                                 "n_days": len(picks.get("us", [])),
                                 "latest": {"d": last[0], "picks": [p["code"] for p in last[1]]} if last else None}
 
-    for mk, m in out["markets"].items():
-        if m.get("model"):
-            pass
     (data / "picks.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     sz = (data / "picks.json").stat().st_size
     log(f"✅ picks.json {sz / 1024:.0f} KB")
     for mk, m in out["markets"].items():
         for r in m.get("reports", []):
-            s = r["stats"]["全部"][str(MAIN_H)]
-            if s:
-                log(f"   {r['name']:<14} 5日 n={s['n']:>5} 淨 {s['avg']:+.2%} 對大盤 {s['exc']:+.2%} (t={s['t']}) 選股 {s['sel']:+.2%} (t={s['ts']}) 勝率 {s['win']:.0%} → {r['stats']['全部']['verdict']}／{r['stats']['全部']['verdict_sel']}")
-        if m.get("model"):
-            md = m["model"]
-            log(f"   [{mk}] 模型樣本外：IC {md['ic']} (t={md['ic_t']}, 前半 {md['ic_h1']} 後半 {md['ic_h2']})")
-            log(f"        五分組選股超額 {[q['sel'] for q in md['quint']]}，淨報酬 {[q['net'] for q in md['quint']]}")
-
+            bb = r["stats"]["全部"]["best"]
+            log(f"   {r['name']:<14} 訊號最強 {bb['h_sig']} 日 t={bb['t_sig']}；扣成本最佳 {bb['h']} 日 t={bb['t']}（前半段挑 {bb['h_first']} 日 → 後半段 {bb['oos']}）{bb['note']}")
+            for h in HORIZONS:
+                st = r["stats"]["全部"][str(h)]
+                if st:
+                    log(f"      {h:>2} 日 n={st['n']:>5} 淨 {st['avg']:+.2%} 勝率 {st['win']:.0%} 對大盤 {st['exc']:+.2%} "
+                        f"扣成本對等權 {st['seln']:+.2%} (t={st['tn']}, 前半 {st['n1']} 後半 {st['n2']})")
 
 if __name__ == "__main__":
     sys.exit(main())

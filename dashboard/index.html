@@ -212,13 +212,22 @@
         <h1>報告回測與預測 <span id="rpAsof" class="muted"></span></h1>
         <div class="ctrls">
           <div class="seg" id="rpMarket"><button data-k="tw" class="on">台股</button><button data-k="us">美股</button></div>
-          <div class="seg" id="rpH"><button data-h="1">隔 1 日</button><button data-h="5" class="on">持有 5 日</button><button data-h="20">持有 20 日</button></div>
+          <div class="seg" id="rpH"><span class="seg-label">持有</span><button data-h="1">1 日</button><button data-h="3">3</button><button data-h="5">5</button><button data-h="10">10</button><button data-h="20" class="on">20</button><button data-h="60">60</button></div>
         </div>
       </div>
       <div class="note warn small">⚠️ 以下全是歷史統計與模型推估，<b>不是投資建議</b>。報告是 LLM 依籌碼資料寫的，過去有效不代表未來有效；樣本只有約一年，期間大盤由少數權值股主導，結論可能隨行情改變。</div>
       <div id="rpPending" class="card" hidden></div>
       <div id="rpBody">
         <div class="kpis" id="rpKpis"></div>
+        <div class="card">
+          <div class="card-head"><h2>每份報告要抱多久？</h2><span class="muted small">不同選股方式發酵的時間不同</span></div>
+          <div id="rpHoriz" class="tbl-wrap"></div>
+          <div class="grid2 tight">
+            <div><h3 class="small muted">選股訊號強度（未扣成本、對全市場等權平均的 t 值）：最高點 = 發酵最完整</h3><div id="chRpHSel" class="chart short"></div></div>
+            <div><h3 class="small muted">扣成本後的勝率</h3><div id="chRpHNet" class="chart short"></div></div>
+          </div>
+          <p class="muted small" id="rpHorizNote"></p>
+        </div>
         <div class="card">
           <div class="card-head"><h2>各報告選股的歷史表現</h2><span class="muted small" id="rpTblNote"></span></div>
           <div id="rpTable" class="tbl-wrap"></div>
@@ -244,7 +253,7 @@
         </div>
         <div class="grid2">
           <div class="card">
-            <div class="card-head"><h2>預測模型的樣本外驗證</h2></div>
+            <div class="card-head"><h2>預測模型的樣本外驗證</h2><span class="muted small" id="rpModelH"></span></div>
             <div class="kpis tight" id="rpModelKpis"></div>
             <div id="chRpQuint" class="chart short"></div>
             <p class="muted small" id="rpModelNote"></p>
@@ -266,11 +275,12 @@
           <ul>
             <li><b>名單來源</b>：從每天的報告 Markdown 解析被點名的股票與分組（例如綜合推薦的「動能・主攻」、法人偷偷買的 Top Picks）；WaveScore 用每日前 30 名。模型呼叫失敗、只有 prompt 原文的報告會略過。</li>
             <li><b>進場時點（避免偷看未來）</b>：報告檔名日期之後的<b>第一個交易日收盤</b>買進。有些報告其實在當天開盤前就產出，所以這是偏保守的假設。美股用檔名的 UTC 日期，隔一個美股交易日收盤進場。</li>
-            <li><b>報酬</b>：持有 1／5／20 個交易日後收盤賣出，扣來回成本（台股 0.585%：手續費 0.1425%×2＋證交稅 0.3%，未計折扣；美股 0.1%）。未計滑價、漲跌停買不到、除權息（價格未還原，對選股與大盤影響相近）。</li>
+            <li><b>報酬</b>：持有 1／3／5／10／20／60 個交易日後收盤賣出，扣來回成本（台股 0.585%：手續費 0.1425%×2＋證交稅 0.3%，未計折扣；美股 0.1%）。未計滑價、漲跌停買不到、除權息（價格未還原，對選股與大盤影響相近）。</li>
             <li><b>兩種比較基準</b>：「對大盤」= 扣成本後報酬 − 加權指數（實際操作有沒有贏大盤）；「選股力」= 扣成本前報酬 − 全市場等權平均（挑的股票有沒有比隨便挑一檔好）。這段期間加權指數被權值股大幅拉高、一般個股平均幾乎沒漲，所以兩者差很多。</li>
             <li><b>顯著性</b>：先把同一天進場的股票平均，再算 t 值；持有期重疊，所以有效樣本數用「天數÷持有天數」。|t|≥2 且前後半段方向一致才標「顯著」。</li>
-            <li><b>資金曲線</b>：每天把當天名單等權買進、各持有 5 天，資金分 5 份輪流投入（沒訊號的那份放現金），扣成本。</li>
-            <li><b>預測模型</b>：脊迴歸（ridge），輸入只有「這檔被哪幾份報告的哪一組點名」，目標是 5 日選股超額。採走勢前推：每 10 個交易日重訓一次，只用當時已經出場、知道結果的樣本，再預測接下來的名單；上面的驗證數字全是這種樣本外結果。近 5／20 日漲幅、波動度、法人買超天數、跨報告共識數也測過，樣本外沒有穩定預測力（後半段甚至反向），所以沒放進模型，只在表格列出供參考。注意：「選哪些特徵」這個決定本身看過整段資料，仍有些許事後選擇偏誤。</li>
+            <li><b>最佳持有天數</b>：比較各持有天數「扣成本後贏全市場等權平均」的 t 值（t 值已考慮持有越久波動越大、樣本重疊越多），取最高者；另外用「只看前半段資料挑天數，再看後半段表現」檢查是不是碰巧。不重疊的持有期少於 6 段的天數（目前是 60 日，只有約 4 段）只顯示、不參與挑選。「訊號最強」則是不扣成本時的最佳天數，代表選股訊號本身多久發酵完。</li>
+            <li><b>資金曲線</b>：每天把當天名單等權買進、各持有「該報告的最佳天數」，資金分成同樣份數輪流投入（沒訊號的那份放現金），扣成本。</li>
+            <li><b>預測模型</b>：脊迴歸（ridge），輸入只有「這檔被哪幾份報告的哪一組點名」，每個持有天數各訓練一個，目標是該天數的選股超額；最新一期的每檔股票用「點名它的報告」的最佳持有天數那個模型打分。採走勢前推：每 10 個交易日重訓一次，只用當時已經出場、知道結果的樣本，再預測接下來的名單；上面的驗證數字全是這種樣本外結果。近 5／20 日漲幅、波動度、法人買超天數、跨報告共識數也測過，樣本外沒有穩定預測力（後半段甚至反向），所以沒放進模型，只在表格列出供參考。注意：「選哪些特徵」這個決定本身看過整段資料，仍有些許事後選擇偏誤。</li>
             <li><b>分數</b>：在最新一期所有被點名的股票裡排百分位（100 = 模型最看好）。旁邊的「歷史同組表現」是過去樣本外同一個五分組的實際平均，比單一預測值可靠。</li>
           </ul>
         </div>

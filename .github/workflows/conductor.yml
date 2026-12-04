@@ -11,6 +11,12 @@ on:
     - cron: "13 21 * * *"       # 台北 05:13（美股收盤後）
     - cron: "43 22 * * *"       # 台北 06:43 最後確認
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "run=正常調度；check=只檢查 token 權限；dry=只判斷不觸發"
+        type: choice
+        default: run
+        options: [run, check, dry]
 
 permissions:
   contents: read
@@ -35,4 +41,7 @@ jobs:
           # classic PAT 要有 repo + workflow；fine-grained 要 Actions: Read and write、Contents: Read
           GH_TOKEN: ${{ secrets.CONDUCTOR_TOKEN || secrets.token }}
           SELF_TOKEN: ${{ github.token }}
+          CHECK_ONLY: ${{ github.event.inputs.mode == 'check' && '1' || '' }}
+          DRY_RUN: ${{ github.event.inputs.mode == 'dry' && '1' || '' }}
+          BUDGET_MIN: ${{ github.event.inputs.mode == 'dry' && '1' || '335' }}
         run: python3 scripts/conductor.py

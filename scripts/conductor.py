@@ -340,10 +340,48 @@ def step(repos: dict[str, Repo]) -> bool:
     return tw_done and us_done
 
 
+def check_token() -> bool:
+    """只讀不寫：確認 token 的 scope 與對各 repo 的權限，不觸發任何 workflow。"""
+    ok = True
+    try:
+        req = urllib.request.Request("https://api.github.com/user",
+                                     headers={"Authorization": f"Bearer {TOKEN}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            scopes = r.headers.get("X-OAuth-Scopes")
+        if scopes is not None:  # classic PAT 才有這個 header
+            have = {x.strip() for x in scopes.split(",")}
+            log(f"token scopes：{scopes or '(無)'}")
+            if not {"repo", "workflow"} <= have:
+                print("::error::classic token 需要 repo 與 workflow 兩個 scope")
+                ok = False
+    except Exception as e:  # noqa: BLE001
+        log(f"讀不到 token 資訊：{e}")
+        ok = False
+    for repo in ("stock_legal_info", "stock_daily", "stock_wave_score"):
+        try:
+            perm = api("GET", f"/repos/{OWNER}/{repo}").get("permissions", {})
+            api("GET", f"/repos/{OWNER}/{repo}/actions/workflows?per_page=1")
+            can = perm.get("push") or perm.get("admin")
+            log(f"{repo}：{'可以觸發 workflow' if can else '沒有寫入權限，無法觸發'}")
+            ok = ok and bool(can)
+        except Exception as e:  # noqa: BLE001
+            print(f"::error::{repo} 讀取失敗：{e}")
+            ok = False
+    return ok
+
+
 def main() -> int:
     if not TOKEN:
         print("::error::缺少 GH_TOKEN（gitbook 的 secrets.token 或 CONDUCTOR_TOKEN）")
         return 1
+    if os.environ.get("CHECK_ONLY") == "1":
+        good = check_token()
+        log("token 檢查通過" if good else "token 檢查失敗")
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as f:
+                f.write("## token 檢查\n\n```\n" + "\n".join(log_lines) + "\n```\n")
+        return 0 if good else 1
     WORK.mkdir(parents=True, exist_ok=True)
     repos = {n: Repo(n) for n in ("stock_legal_info", "stock_daily", "stock_wave_score", "gitbook")}
     deadline = now_utc() + timedelta(minutes=BUDGET_MIN)

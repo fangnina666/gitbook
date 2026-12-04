@@ -92,11 +92,25 @@
   }
 
   // ------------------------------------------------------------ echarts 共用
+  // 圖表容器尺寸一變就重畫（避免初始化時寬度為 0 而整張圖空白）
+  const ro = window.ResizeObserver ? new ResizeObserver((es) => es.forEach((e) => {
+    const c = echarts.getInstanceByDom(e.target);
+    if (c && e.contentRect.width > 0) c.resize();
+  })) : null;
   function chart(id) {
     if (!charts[id]) {
       charts[id] = echarts.init($(id), null, { renderer: 'canvas' });
+      if (ro) ro.observe($(id));
     }
     return charts[id];
+  }
+  // 單張圖出錯時把錯誤顯示在圖的位置，不影響其他圖
+  function safe(id, fn) {
+    try { fn(); } catch (e) {
+      console.error(id, e);
+      const el = $(id);
+      if (el) { const c = echarts.getInstanceByDom(el); if (c) c.dispose(); delete charts[id]; el.innerHTML = `<div class="empty">這張圖載入失敗：${esc(e.message)}</div>`; }
+    }
   }
   function base() {
     const text = css('--sb-text'), text2 = css('--sb-text-2'), grid = css('--sb-grid'), border = css('--sb-border');
@@ -161,7 +175,8 @@
     if (isNum(tx)) k.unshift({ k: '加權指數', v: fmt(tx, 2), c: cls(tx - txp), s: isNum(txp) ? `${sgn(tx - txp, 2)}（${pct(tx / txp - 1)}）` : '' });
     if (isNum(m.adv[j])) k.push({ k: '上漲／下跌家數', v: `<span class="up">${m.adv[j]}</span><span class="muted">/</span><span class="down">${m.dec[j]}</span>`, c: '', s: '上市＋上櫃' });
     $('ovKpis').innerHTML = k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
-    renderMarketChart(); renderCum(); renderInd(); renderRank(); renderStreak(); renderWaveLatest();
+    safe('chMarket', renderMarketChart); safe('chCum', renderCum); safe('chInd', renderInd);
+    safe('rankBuy', renderRank); safe('streakTbl', renderStreak); safe('waveTbl', renderWaveLatest);
   }
 
   function renderMarketChart() {
@@ -785,7 +800,7 @@
   }
 
   function bind() {
-    seg('ovRange', (d) => { ov.n = +d.n; renderMarketChart(); renderCum(); });
+    seg('ovRange', (d) => { ov.n = +d.n; safe('chMarket', renderMarketChart); safe('chCum', renderCum); });
     seg('indDays', (d) => { ov.indN = +d.n; renderInd(); });
     seg('rankWho', (d) => { ov.who = d.k; renderRank(); });
     seg('rankDays', (d) => { ov.days = +d.n; renderRank(); });

@@ -1,0 +1,47 @@
+name: 每日報告調度
+
+# GitHub 排程常延遲數小時、偶爾整次跳過，所以不再讓每個 repo 各自「猜時間」跑。
+# 這個 workflow 一次最多盯 ~5.6 小時，每 4 分鐘檢查各 repo 的產出，
+# 前一步完成就立刻觸發下一步（workflow_dispatch 是即時的），最後同步到 gitbook。
+# 下面多個排程只是讓它能「接力」：任何一個準時起來，整條鏈就會往前推。
+# 詳見 scripts/conductor.py。gitbook 是 public repo，等待時間不計 Actions 分鐘。
+on:
+  schedule:
+    - cron: "23 9-19/2 * * *"   # 台北 17:23、19:23、21:23、23:23、01:23、03:23
+    - cron: "13 21 * * *"       # 台北 05:13（美股收盤後）
+    - cron: "43 22 * * *"       # 台北 06:43 最後確認
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run=正常調度；check=只檢查 token 權限；dry=只判斷不觸發"
+        type: choice
+        default: run
+        options: [run, check, dry]
+
+permissions:
+  contents: read
+  actions: write      # 觸發 gitbook 自己的同步、儀表板
+
+# 新的一次接手時取消舊的那次（每次都從各 repo 的實際產出重新判斷，取消不會漏掉）
+concurrency:
+  group: report-conductor
+  cancel-in-progress: true
+
+jobs:
+  conduct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: Conduct
+        env:
+          # 需要能觸發 stock_legal_info / stock_daily / stock_wave_score 的 workflow：
+          # classic PAT 要有 repo + workflow；fine-grained 要 Actions: Read and write、Contents: Read
+          GH_TOKEN: ${{ secrets.CONDUCTOR_TOKEN || secrets.token }}
+          SELF_TOKEN: ${{ github.token }}
+          CHECK_ONLY: ${{ github.event.inputs.mode == 'check' && '1' || '' }}
+          DRY_RUN: ${{ github.event.inputs.mode == 'dry' && '1' || '' }}
+          BUDGET_MIN: ${{ github.event.inputs.mode == 'dry' && '1' || '335' }}
+        run: python3 scripts/conductor.py

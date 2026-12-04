@@ -227,6 +227,64 @@ body {
 .markdown-section td.sb-down { color: var(--sb-down); font-weight: 600; }
 .markdown-section td.sb-code { font-family: var(--sb-mono); font-weight: 600; color: var(--sb-heading); }
 
+/* ---------- 寬表格：緊湊模式＋欄位挑選（6 欄以上的表） ---------- */
+.markdown-section table.sb-compact { font-size: 12.5px; line-height: 1.45; }
+.markdown-section table.sb-compact th,
+.markdown-section table.sb-compact td { padding: 6px 9px; }
+.markdown-section table.sb-compact th {
+  font-size: 11.5px;
+  white-space: normal;
+  vertical-align: bottom;
+  min-width: 3.2em;
+  max-width: 7.5em;
+}
+.markdown-section table.sb-compact th abbr { text-decoration: none; border-bottom: 1px dotted var(--sb-text-2); cursor: help; }
+.markdown-section table.sb-compact td.sb-wrap { min-width: 150px; max-width: 230px; font-size: 12px; }
+.markdown-section .sb-hide { display: none; }
+.sb-table-box { margin: 1.2rem 0 1.6rem; }
+.sb-table-box .sb-table-wrap { margin: 0; max-height: 75vh; }
+.sb-cols {
+  margin: 0 0 8px;
+  border: 1px solid var(--sb-border);
+  border-radius: 10px;
+  background: var(--sb-surface-2);
+  font-size: 13px;
+}
+.sb-cols summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 6px 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.sb-cols summary::-webkit-details-marker { display: none; }
+.sb-cols-count { font-weight: 650; color: var(--sb-heading); }
+.sb-cols-toggle { margin-left: auto; color: var(--sb-accent); font-weight: 600; }
+.sb-cols-toggle::after { content: " ▾"; }
+.sb-cols[open] .sb-cols-toggle::after { content: " ▴"; }
+.sb-cols-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 12px; }
+.sb-cols-chips button {
+  font: inherit;
+  font-size: 12.5px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid var(--sb-border);
+  border-radius: 999px;
+  background: var(--sb-surface);
+  color: var(--sb-text-2);
+  cursor: pointer;
+}
+.sb-cols-chips button[aria-pressed="true"] { background: var(--sb-accent-soft); border-color: var(--sb-accent); color: var(--sb-accent); font-weight: 600; }
+.sb-cols-chips button[data-why]::after { content: attr(data-why); margin-left: 5px; font-size: 11px; font-weight: 400; color: var(--sb-text-2); }
+.sb-cols-chips button:focus-visible { outline: 2px solid var(--sb-accent); outline-offset: 2px; }
+.sb-cols-chips .sb-chip-reset { border-style: dashed; color: var(--sb-text); margin-left: auto; }
+.sb-cols-note { margin: 0 2px 8px !important; font-size: 12.5px; color: var(--sb-text-2); }
+.sb-cols-note span { display: inline-block; margin-right: 14px; }
+.sb-cols-note b { color: var(--sb-text); font-weight: 600; }
+
 /* ---------- 個股卡片 【2408 南亞科｜熱門股｜產業：記憶體】 ---------- */
 .markdown-section p.sb-stock {
   position: relative;
@@ -389,6 +447,7 @@ body {
   .markdown-section h1 { font-size: 1.5rem; }
   .markdown-section h2 { font-size: 1.25rem; }
   .markdown-section h3 { font-size: 1.08rem; }
+  .sb-cols-chips .sb-chip-reset { margin-left: 0; }
   .sb-fab { right: 14px; width: 38px; height: 38px; line-height: 36px; font-size: 16px; }
   #sb-theme-toggle { bottom: 66px; }
 }

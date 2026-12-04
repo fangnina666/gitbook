@@ -93,7 +93,7 @@
 
   // ------------------------------------------------------------ echarts 共用
   // 圖表容器尺寸一變就重畫（避免初始化時寬度為 0 而整張圖空白）
-  const ro = window.ResizeObserver ? new ResizeObserver((es) => es.forEach((e) => {
+  const ro = window.ResizeObserver && window.echarts ? new ResizeObserver((es) => es.forEach((e) => {
     const c = echarts.getInstanceByDom(e.target);
     if (c && e.contentRect.width > 0) c.resize();
   })) : null;
@@ -109,7 +109,7 @@
     try { fn(); } catch (e) {
       console.error(id, e);
       const el = $(id);
-      if (el) { const c = echarts.getInstanceByDom(el); if (c) c.dispose(); delete charts[id]; el.innerHTML = `<div class="empty">這張圖載入失敗：${esc(e.message)}</div>`; }
+      if (el) { const c = window.echarts && echarts.getInstanceByDom(el); if (c) c.dispose(); delete charts[id]; el.innerHTML = `<div class="empty">這張圖載入失敗：${esc(e.message)}</div>`; }
     }
   }
   function base() {

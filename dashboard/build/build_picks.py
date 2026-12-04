@@ -47,6 +47,14 @@ MIN_INDEP = 6                        # 且至少要有幾段「不重疊」的�
 COST = {"tw": 0.00585, "us": 0.001}   # 來回成本：台股手續費 0.1425%×2 + 證交稅 0.3%；美股約 0.1%
 BENCH_NAME = {"tw": "加權指數", "us": "S&P 500 (SPY)"}
 RECENT_DAYS = 20                       # 「近期選股表現」保留幾個交易日
+# ---- 篩選規則（2026-12-04 訂定；之後的表現另外列為「上線後」，是真正沒看過的資料）
+RULE_DATE = "20261204"
+BIG_PCT = 0.90       # 大型股：近 20 日法人（外資＋投信）平均買賣金額，在「當天全市場」排前 10%
+MKT_MA = 20          # 大盤濾網：加權指數（美股 SPY）收盤在 20 日均線之上才進場
+VARIANTS = {
+    "tw": [("raw", "原始（全部照單收）"), ("big", "只留大型股"), ("mkt", "只在大盤偏多時進場"), ("big_mkt", "大型股＋大盤偏多")],
+    "us": [("raw", "原始（全部照單收）"), ("mkt", "只在大盤偏多時進場")],
+}
 WIN = 0.15                             # 模型訓練目標截尾 ±15%
 
 
@@ -592,6 +600,49 @@ def evaluate(oos, h=MAIN_H):
 
 
 # ================================================================ 主流程
+def liquidity_pct(px: Prices, flows):
+    """每天每檔的「流動性百分位」（0～1，1 = 最大）：近 20 日 |外資＋投信買賣超| × 收盤價的平均，
+    只用當天以前的資料，在當天全市場排名，所以沒有偷看未來。資料裡沒有成交量，這是近似值。"""
+    if not flows:
+        return {}
+    codes = [c for c in px.ff if c in flows]
+    if not codes:
+        return {}
+    P = np.vstack([px.ff[c] for c in codes])
+    A = np.abs(np.vstack([flows[c] for c in codes])) * P
+    cs = np.nancumsum(np.nan_to_num(A), axis=1)
+    cnt = np.cumsum(np.isfinite(A), axis=1)
+    k = 20
+    S = cs - np.concatenate([np.zeros((len(codes), k)), cs[:, :-k]], axis=1)
+    C = cnt - np.concatenate([np.zeros((len(codes), k)), cnt[:, :-k]], axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        L = np.where(C > 0, S / np.maximum(C, 1), np.nan)
+    pct = np.full_like(L, np.nan)
+    for i in range(px.N):
+        col = L[:, i]
+        ok = np.where(np.isfinite(col) & (col > 0))[0]
+        if len(ok) > 50:
+            r = np.argsort(np.argsort(col[ok]))
+            pct[ok, i] = r / (len(ok) - 1)
+    return {c: pct[j] for j, c in enumerate(codes)}
+
+
+def market_up(px: Prices):
+    b = px.bench
+    ma = np.array([np.nanmean(b[max(0, i - MKT_MA + 1):i + 1]) for i in range(px.N)])
+    return b > ma
+
+
+def pass_filter(variant, big, up):
+    if variant == "raw":
+        return True
+    if variant == "big":
+        return bool(big)
+    if variant == "mkt":
+        return bool(up)
+    return bool(big) and bool(up)
+
+
 def build_market(market, px, flows, picks, meta, names):
     """回傳這個市場的報告統計、資金曲線、模型與今日預測。"""
     cost = COST[market]
@@ -601,6 +652,16 @@ def build_market(market, px, flows, picks, meta, names):
     recent = []
     latest_rows = []
     best_by_rid = {}
+    LP = liquidity_pct(px, flows)
+    UP = market_up(px)
+    variants = VARIANTS[market]
+
+    def flags(code, s):
+        lp = LP.get(code)
+        big = None if lp is None or s is None or s < 0 or not np.isfinite(lp[s]) else bool(lp[s] >= BIG_PCT)
+        up = None if s is None or s < 0 else bool(UP[s])
+        return big, up
+
     for rid in rids:
         days = picks[rid]
         stats = {}
@@ -608,6 +669,7 @@ def build_market(market, px, flows, picks, meta, names):
         entries = defaultdict(list)
         sub_order = []
         n_used = 0
+        frows = {v: {"all": defaultdict(list), "live": defaultdict(list)} for v, _ in variants}
         for d, plist, fname in days:
             e = px.first_after(d)
             s = px.last_upto(d)
@@ -621,12 +683,19 @@ def build_market(market, px, flows, picks, meta, names):
                         u = units_map[key] = {"e": e, "s": s, "code": p["code"], "subs": set(), "d": d}
                     u["subs"].add(f"{rid}:{p['sub']}")
                     entries[e].append(p["code"])
+                    big, up = flags(p["code"], s)
+                    u["big"], u["up"] = big, up
                     for h in HORIZONS:
                         rz = realize(px, p["code"], e, h, cost)
                         if rz:
                             row = {"e": e, "net": rz[0], "bench": rz[1], "ref": rz[2], "cost": cost}
                             rows_by[p["sub"]][h].append(row)
                             rows_by["全部"][h].append(row)
+                            for v, _ in variants:
+                                if pass_filter(v, big, up):
+                                    frows[v]["all"][h].append(row)
+                                    if d >= RULE_DATE:
+                                        frows[v]["live"][h].append(row)
                             n_used += h == 1
         for sub in ["全部"] + sub_order:
             stats[sub] = {str(h): summarize(rows_by[sub][h], h) for h in HORIZONS}
@@ -643,8 +712,10 @@ def build_market(market, px, flows, picks, meta, names):
         if curve:
             curve["h"] = bh
         last = days[-1] if days else None
+        fstats = {v: {k: {str(h): summarize(frows[v][k][h], h) for h in HORIZONS} for k in ("all", "live")}
+                  for v, _ in variants}
         reports.append({
-            **meta[rid], "subs": ["全部"] + sub_order, "stats": stats, "curve": curve,
+            **meta[rid], "subs": ["全部"] + sub_order, "stats": stats, "curve": curve, "fstats": fstats,
             "first": days[0][0] if days else None, "last": last[0] if last else None,
             "last_file": last[2] if last else None, "n_days": len(days),
             "avg_picks": r4(sum(len(x[1]) for x in days) / max(1, len(days)), 1),
@@ -666,6 +737,32 @@ def build_market(market, px, flows, picks, meta, names):
                 ])
         if last:
             latest_rows.append((rid, last))
+
+    # ---- 篩選規則：全部報告合併（同一天同一檔只算一次）
+    combo = {}
+    for v, label in variants:
+        rows = {k: defaultdict(list) for k in ("all", "live")}
+        ent = defaultdict(list)
+        for u in units_map.values():
+            if not pass_filter(v, u.get("big"), u.get("up")):
+                continue
+            ent[u["e"]].append(u["code"])
+            for h in HORIZONS:
+                rz = realize(px, u["code"], u["e"], h, cost)
+                if rz:
+                    row = {"e": u["e"], "net": rz[0], "bench": rz[1], "ref": rz[2], "cost": cost}
+                    rows["all"][h].append(row)
+                    if u["d"] >= RULE_DATE:
+                        rows["live"][h].append(row)
+        cv = calendar_curve(px, ent, 20, cost) if ent else None
+        if cv:
+            cv["h"] = 20
+            # 跟原始策略同一個起點，方便比較
+        combo[v] = {"label": label, "stats": {k: {str(h): summarize(rows[k][h], h) for h in HORIZONS} for k in rows},
+                    "curve": cv}
+        st = combo[v]["stats"]["all"]["20"]
+        if st:
+            log(f"   [{market}] 合併・{label:<12} 20 日 n={st['n']} 淨 {st['avg']:+.2%} 勝率 {st['win']:.0%} 對大盤 {st['exc']:+.2%} (t={st['t']}, 前 {st['h1']} 後 {st['h2']})")
 
     # ---- 預測模型（以「進場日 × 股票」為一筆），每個持有天數各訓練一個
     units = list(units_map.values())
@@ -743,11 +840,14 @@ def build_market(market, px, flows, picks, meta, names):
             "mom5": r4(g.get("mom5")), "mom20": r4(g.get("mom20")),
             "inst5": None if g.get("inst5") is None or not np.isfinite(g.get("inst5")) else int(g["inst5"]),
             "asof": px.dates[g["s"]] if g["s"] is not None and g["s"] >= 0 else None,
+            "big": flags(g["code"], g["s"])[0], "up": flags(g["code"], g["s"])[1],
         })
     today.sort(key=lambda x: (-x["score"], -x["cons"]))
     return {
         "bench": BENCH_NAME[market], "cost": cost, "price_from": px.dates[0], "price_to": px.dates[-1],
-        "reports": reports, "models": models, "today": today,
+        "reports": reports, "models": models, "today": today, "combo": combo,
+        "rule": {"date": RULE_DATE, "big_pct": BIG_PCT, "ma": MKT_MA, "variants": [list(x) for x in variants],
+                 "mkt_up_now": bool(UP[-1]) if len(UP) else None, "asof": px.dates[-1]},
         "recent_fields": ["r", "d", "c", "sub", "rk", "ed"] + [f"r{h}" for h in RECENT_H] + [f"x{MAIN_H}", "rt", "xt", "nt"],
         "recent": recent,
     }

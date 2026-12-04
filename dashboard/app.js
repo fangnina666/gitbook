@@ -558,17 +558,212 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'backtest_trades.csv'; a.click();
   }
 
+  // ================================================================ 報告回測與預測
+  const rp = { mk: 'tw', h: '5', curve: null, recentR: '', page: 0 };
+  const VD = (v) => {
+    if (!v) return '';
+    const c = /顯著贏|略贏/.test(v) ? 'good' : /顯著輸|略輸/.test(v) ? 'bad' : 'meh';
+    return `<span class="vd ${c}">${esc(v)}</span>`;
+  };
+  const tval = (t) => isNum(t) ? `<span class="muted small">t=${t.toFixed(1)}</span>` : '';
+  const rpName = (id) => { const r = (S.picks.markets[rp.mk].reports || []).find((x) => x.id === id); return r ? r.name : id; };
+  const stkCell = (c, n) => rp.mk === 'tw' ? `<a class="stk" href="#stock/${c}">${c} ${esc(n || nameOf(c))}</a>` : `<span class="mono">${esc(c)}</span>`;
+
+  async function renderReports() {
+    if (!S.picks) {
+      try { S.picks = await getJSON('picks.json'); }
+      catch (e) { $('rpBody').hidden = true; $('rpPending').hidden = false; $('rpPending').innerHTML = '<div class="empty">報告回測資料還沒產生（picks.json）。排程跑過一次後就會出現。</div>'; return; }
+    }
+    const m = S.picks.markets[rp.mk];
+    const pend = !m || m.pending;
+    $('rpPending').hidden = !pend; $('rpBody').hidden = pend;
+    if (pend) {
+      const l = m && m.latest;
+      $('rpPending').innerHTML = `<div class="empty">${esc((m && m.note) || '尚無資料')}${l ? `<br>最新一份（${fmtD(l.d)}）點名：${l.picks.map(esc).join('、')}` : ''}</div>`;
+      $('rpAsof').textContent = '';
+      return;
+    }
+    $('rpAsof').textContent = `價格資料至 ${fmtD(m.price_to)}`;
+    renderRpKpis(m); renderRpTable(m); renderRpBar(m); renderRpCurve(m); renderRpToday(m); renderRpModel(m); renderRpRecent(m);
+  }
+
+  function renderRpKpis(m) {
+    const h = rp.h, all = m.reports.map((r) => ({ r, s: r.stats['全部'][h] })).filter((x) => x.s);
+    const best = all.slice().sort((a, b) => b.s.sel - a.s.sel)[0];
+    const n = all.reduce((t, x) => t + x.s.n, 0);
+    const avgNet = all.reduce((t, x) => t + x.s.avg * x.s.n, 0) / Math.max(1, n);
+    const beatTx = all.filter((x) => x.s.exc > 0).length;
+    const md = m.model;
+    const k = [
+      { k: '回測樣本', v: fmt(n), s: `${m.reports.length} 份報告 · ${fmtD(m.price_from)} 起` },
+      { k: `平均 ${h} 日淨報酬`, v: pct(avgNet), c: cls(avgNet), s: `已扣來回成本 ${(m.cost * 100).toFixed(2)}%` },
+      { k: `贏${m.bench}的報告`, v: `${beatTx} / ${all.length}`, s: `以 ${h} 日平均超額計` },
+      { k: '選股力最好', v: best ? esc(best.r.name) : '—', s: best ? `比${rp.mk === 'tw' ? '全市場平均' : '大盤'} ${pct(best.s.sel)}（未扣成本）` : '' },
+      { k: '預測模型可信度', v: md ? (Math.abs(md.ic_t) >= 2 ? (md.ic > 0 ? '有一些' : '反向') : '很弱') : '—', s: md ? `樣本外 IC ${md.ic}（t=${md.ic_t}）` : '樣本不足' },
+    ];
+    $('rpKpis').innerHTML = k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c || ''}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
+  }
+
+  function renderRpTable(m) {
+    const h = rp.h, rows = [];
+    for (const r of m.reports) for (const sub of r.subs) {
+      const s = r.stats[sub][h]; if (!s) continue;
+      rows.push({ grp: sub === '全部', name: sub === '全部' ? r.name : sub, s, v: r.stats[sub].verdict, vs: r.stats[sub].verdict_sel, r });
+    }
+    const tw = rp.mk === 'tw';
+    const cols = [
+      { h: '報告／分組', l: true, v: (x) => x.grp ? `${esc(x.name)} <span class="muted small">${x.r.n_days} 天 · 每天約 ${x.r.avg_picks} 檔</span>` : esc(x.name), cls: (x) => x.grp ? '' : 'sub' },
+      { h: '筆數', v: (x) => fmt(x.s.n) },
+      { h: '平均淨報酬', v: (x) => pct(x.s.avg), cls: (x) => cls(x.s.avg) },
+      { h: '中位數', v: (x) => pct(x.s.med), cls: (x) => cls(x.s.med) },
+      { h: '勝率', v: (x) => pct(x.s.win, 0).replace('+', '') },
+      { h: `對${m.bench}`, v: (x) => `${pct(x.s.exc)} ${tval(x.s.t)}`, cls: (x) => cls(x.s.exc) },
+      { h: '贏大盤比例', v: (x) => pct(x.s.beat, 0).replace('+', '') },
+    ];
+    if (tw) cols.push({ h: '選股力', v: (x) => `${pct(x.s.sel)} ${tval(x.s.ts)}`, cls: (x) => cls(x.s.sel) });
+    cols.push({ h: '結論（5 日）', l: true, v: (x) => VD(x.v) + (tw ? ' ' + VD(x.vs) : '') });
+    $('rpTable').innerHTML = table(cols, rows);
+    $('rpTable').querySelectorAll('tbody tr').forEach((tr, i) => rows[i].grp && tr.classList.add('grp'));
+    $('rpTblNote').textContent = `${h} 個交易日 · 報告日之後第一個交易日收盤進場`;
+    $('rpLegend').textContent = tw
+      ? `「對${m.bench}」= 扣成本後報酬 − 加權指數；「選股力」= 扣成本前報酬 − 全市場等權平均（隨便挑一檔的平均）。同期加權指數 ${pct(m.reports[0].curve?.bret)}，等權平均只有 ${pct(m.reports[0].curve?.ewret)}，所以多數報告輸大盤但贏一般個股。結論欄固定看 5 日。`
+      : `對大盤 = 扣成本後報酬 − ${m.bench}。結論欄固定看 5 日。`;
+  }
+
+  function renderRpBar(m) {
+    const b = base(), h = rp.h, key = rp.mk === 'tw' ? 'sel' : 'exc';
+    const list = m.reports.map((r) => ({ n: r.name, s: r.stats['全部'][h] })).filter((x) => x.s).sort((a, c) => a.s[key] - c.s[key]);
+    $('rpBarNote').textContent = rp.mk === 'tw' ? `${h} 日、未扣成本；成本 ${(m.cost * 100).toFixed(2)}% 線以右才有賺頭` : `${h} 日、扣成本後對 ${m.bench}`;
+    chart('chRpBar').setOption({
+      textStyle: b.textStyle, tooltip: { ...b.tooltip, trigger: 'item', formatter: (p) => `${esc(p.name)}<br>${pct(p.value)}（t=${list[p.dataIndex].s[key === 'sel' ? 'ts' : 't']}）<br>樣本 ${fmt(list[p.dataIndex].s.n)} 筆` },
+      grid: { left: 8, right: 56, top: 8, bottom: 8, containLabel: true },
+      xAxis: { type: 'value', axisLabel: { color: b.text2, formatter: (v) => (v * 100).toFixed(1) + '%' }, splitLine: { lineStyle: { color: b.grid } } },
+      yAxis: { type: 'category', data: list.map((x) => x.n), axisLabel: { color: b.text }, axisTick: { show: false }, axisLine: b.axisLine },
+      series: [{
+        type: 'bar', barMaxWidth: 18, data: list.map((x) => ({ value: x.s[key], itemStyle: { color: x.s[key] >= 0 ? css('--sb-up') : css('--sb-down'), borderRadius: x.s[key] >= 0 ? [0, 4, 4, 0] : [4, 0, 0, 4] } })),
+        label: { show: true, position: 'right', color: b.text, formatter: (p) => pct(p.value) },
+        markLine: rp.mk === 'tw' ? { symbol: 'none', silent: true, lineStyle: { color: b.text2, type: 'dashed' }, label: { color: b.text2, formatter: '成本' }, data: [{ xAxis: m.cost }] } : undefined,
+      }],
+    }, true);
+  }
+
+  function renderRpCurve(m) {
+    const sel = $('rpCurveSel');
+    const opts = m.reports.filter((r) => r.curve).map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+    if (sel.dataset.mk !== rp.mk) { sel.innerHTML = opts; sel.dataset.mk = rp.mk; rp.curve = sel.value; }
+    const r = m.reports.find((x) => x.id === (rp.curve || sel.value)) || m.reports[0];
+    const c = r.curve; if (!c) return;
+    const b = base();
+    const ser = [
+      { name: r.name, data: c.eq, color: css('--sb-accent'), width: 2 },
+      { name: m.bench, data: c.bench, color: css('--s-bench'), width: 1.5, dash: 'dashed' },
+    ];
+    if (c.ew) ser.push({ name: '全市場等權平均', data: c.ew, color: css('--s-it'), width: 1.5, dash: 'dotted' });
+    chart('chRpCurve').setOption({
+      textStyle: b.textStyle, legend: b.legend, tooltip: { ...b.tooltip, valueFormatter: (v) => fmt(v, 1) },
+      grid: { left: 8, right: 12, top: 30, bottom: 8, containLabel: true },
+      xAxis: xCat(b, c.dates.map(fmtD)), yAxis: yVal(b),
+      series: ser.map((s) => ({ type: 'line', name: s.name, data: s.data, showSymbol: false, lineStyle: { width: s.width, type: s.dash || 'solid', color: s.color }, itemStyle: { color: s.color } })),
+    }, true);
+    $('rpCurveNote').textContent = `起點 = 100，每天名單等權買進各持有 5 天、資金分 5 份輪流投入，扣成本。累積 ${pct(c.ret)}（${m.bench} ${pct(c.bret)}${c.ew ? `、等權平均 ${pct(c.ewret)}` : ''}），最大回撤 ${pct(c.mdd)}（大盤 ${pct(c.bmdd)}）。`;
+  }
+
+  function renderRpToday(m) {
+    const md = m.model, rows = m.today || [];
+    if (!md || !rows.length) { $('rpToday').innerHTML = '<div class="empty">樣本還不夠，無法打分</div>'; $('rpTodayNote').textContent = ''; $('rpTodayFoot').textContent = ''; return; }
+    const q = (x) => md.quint[x.qk - 1] || {};
+    const ds = [...new Set(rows.flatMap((x) => x.reports.map((r) => r.d)))].sort();
+    $('rpTodayNote').textContent = `報告日 ${ds.map(fmtDs).join('、')} · 共 ${rows.length} 檔`;
+    const cols = [
+      { h: '分數', l: true, v: (x) => `<span class="scorebar"><i style="width:${Math.max(2, x.score * 0.6)}px"></i><b>${x.score}</b></span>` },
+      { h: '股票', l: true, v: (x) => stkCell(x.c, x.n) },
+      { h: '被哪些報告點名', l: true, cls: () => 'wrap', v: (x) => x.reports.map((r) => `<span class="rtag" title="${fmtD(r.d)} 第 ${r.rk} 名">${esc(rpName(r.r))}・${esc(r.sub)}</span>`).join('') },
+      { h: '共識', v: (x) => x.cons },
+      { h: '近 5 日漲幅', v: (x) => pct(x.mom5, 1), cls: (x) => cls(x.mom5) },
+    ];
+    if (rp.mk === 'tw') cols.push({ h: '近 5 日法人買超天數', v: (x) => isNum(x.inst5) ? x.inst5 : '—' });
+    cols.push(
+      { h: '歷史同組：5 日淨報酬', v: (x) => pct(q(x).net), cls: (x) => cls(q(x).net) },
+      { h: '勝率', v: (x) => pct(q(x).win, 0).replace('+', '') },
+      { h: '贏大盤機率', v: (x) => pct(q(x).beat, 0).replace('+', '') },
+    );
+    $('rpToday').innerHTML = table(cols, rows);
+    const top = md.quint[4], bot = md.quint[0];
+    $('rpTodayFoot').innerHTML = `分數 = 在這一期名單裡的百分位（100 = 模型最看好）。「歷史同組」是過去樣本外分數落在同一個五分組（最高組 ${pct(top.net)}、最低組 ${pct(bot.net)}）的實際 5 日表現。兩組差距不大，請當作參考排序，<b>不是買賣訊號</b>。`;
+  }
+
+  function renderRpModel(m) {
+    const md = m.model, b = base();
+    if (!md) { $('rpModelKpis').innerHTML = ''; $('rpModelNote').textContent = '樣本不足，尚未訓練模型。'; chart('chRpQuint').clear(); chart('chRpCoef').clear(); return; }
+    const key = rp.mk === 'tw' ? 'sel' : 'bx';
+    const k = [
+      { k: '樣本外 IC', v: md.ic, s: `t=${md.ic_t} · 前半 ${md.ic_h1}／後半 ${md.ic_h2}` },
+      { k: 'IC 為正的天數', v: pct(md.ic_pos, 0).replace('+', ''), s: `${md.days} 個進場日` },
+      { k: '最高組 − 平均', v: pct(md.quint[4][key] - md.base[key]), c: cls(md.quint[4][key] - md.base[key]), s: rp.mk === 'tw' ? '5 日選股超額' : '5 日對大盤' },
+    ];
+    $('rpModelKpis').innerHTML = k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c || ''}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
+    chart('chRpQuint').setOption({
+      textStyle: b.textStyle, tooltip: { ...b.tooltip, trigger: 'item', formatter: (p) => { const x = md.quint[p.dataIndex]; return `第 ${x.q} 組（${x.q === 5 ? '最看好' : x.q === 1 ? '最不看好' : ''}）<br>選股超額 ${pct(x.sel)}<br>淨報酬 ${pct(x.net)} · 勝率 ${pct(x.win, 0)}<br>${fmt(x.n)} 筆`; } },
+      grid: { left: 8, right: 12, top: 16, bottom: 8, containLabel: true },
+      xAxis: xCat(b, md.quint.map((x) => x.q === 1 ? '1 最不看好' : x.q === 5 ? '5 最看好' : String(x.q))),
+      yAxis: yVal(b, 0, { scale: false, axisLabel: { color: b.text2, formatter: (v) => (v * 100).toFixed(1) + '%' } }),
+      series: [{ type: 'bar', barMaxWidth: 36, data: md.quint.map((x) => ({ value: x[key], itemStyle: { color: x[key] >= 0 ? css('--sb-up') : css('--sb-down'), borderRadius: x[key] >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4] } })), label: { show: true, position: 'top', color: b.text, formatter: (p) => pct(p.value) } }],
+    }, true);
+    const strong = Math.abs(md.ic_t) >= 2;
+    $('rpModelNote').textContent = `每天依模型分數把名單分 5 組，看之後 5 日的實際${rp.mk === 'tw' ? '選股超額（未扣成本、對等權平均）' : '對大盤超額（扣成本）'}。從 ${fmtD(md.from)} 起、共 ${fmt(md.n)} 筆，全部是訓練時沒看過的資料。` +
+      (strong ? '' : ' IC 的 t 值未達 2，代表模型排序能力很弱，最高組勝過平均的差距可能只是運氣。');
+    const ce = Object.entries(md.coef).filter(([k2]) => k2 !== '截距').map(([k2, v]) => { const [r, sub] = k2.split(':'); return { n: sub ? `${rpName(r)}・${sub}` : k2, v }; }).sort((a, c) => a.v - c.v);
+    chart('chRpCoef').setOption({
+      textStyle: b.textStyle, tooltip: { ...b.tooltip, trigger: 'item', formatter: (p) => `${esc(p.name)}<br>${pct(p.value)}` },
+      grid: { left: 8, right: 48, top: 4, bottom: 8, containLabel: true },
+      xAxis: { type: 'value', axisLabel: { color: b.text2, formatter: (v) => (v * 100).toFixed(1) + '%' }, splitLine: { lineStyle: { color: b.grid } } },
+      yAxis: { type: 'category', data: ce.map((x) => x.n), axisLabel: { color: b.text, fontSize: 11 }, axisTick: { show: false }, axisLine: b.axisLine },
+      series: [{ type: 'bar', barMaxWidth: 12, data: ce.map((x) => ({ value: x.v, itemStyle: { color: x.v >= 0 ? css('--sb-up') : css('--sb-down'), borderRadius: x.v >= 0 ? [0, 4, 4, 0] : [4, 0, 0, 4] } })), label: { show: true, position: 'right', color: b.text2, fontSize: 11, formatter: (p) => pct(p.value) } }],
+    }, true);
+    $('chRpCoef').style.height = Math.max(260, ce.length * 22 + 30) + 'px'; chart('chRpCoef').resize();
+  }
+
+  function renderRpRecent(m) {
+    const F = m.recent_fields || [], ix = Object.fromEntries(F.map((f, i) => [f, i]));
+    const sel = $('rpRecentSel');
+    if (sel.dataset.mk !== rp.mk) {
+      sel.innerHTML = '<option value="">全部報告</option>' + m.reports.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+      sel.dataset.mk = rp.mk; rp.recentR = ''; rp.page = 0;
+    }
+    const list = (m.recent || []).filter((x) => !rp.recentR || x[ix.r] === rp.recentR).sort((a, c) => (c[ix.d] > a[ix.d] ? 1 : c[ix.d] < a[ix.d] ? -1 : a[ix.rk] - c[ix.rk]));
+    const P = 50, pages = Math.ceil(list.length / P);
+    rp.page = Math.min(rp.page, Math.max(0, pages - 1));
+    const g = (x, k) => x[ix[k]];
+    const cols = [
+      { h: '報告日', v: (x) => fmtD(g(x, 'd')) },
+      { h: '報告', l: true, v: (x) => esc(rpName(g(x, 'r'))) },
+      { h: '分組', l: true, v: (x) => esc(g(x, 'sub')) },
+      { h: '股票', l: true, v: (x) => stkCell(g(x, 'c')) },
+      { h: '進場日', v: (x) => g(x, 'ed') ? fmtDs(g(x, 'ed')) : '尚未' },
+      { h: '1 日', v: (x) => pct(g(x, 'r1')), cls: (x) => cls(g(x, 'r1')) },
+      { h: '5 日', v: (x) => pct(g(x, 'r5')), cls: (x) => cls(g(x, 'r5')) },
+      { h: '5 日對大盤', v: (x) => pct(g(x, 'x5')), cls: (x) => cls(g(x, 'x5')) },
+      { h: '至今（持有天數）', v: (x) => isNum(g(x, 'rt')) ? `${pct(g(x, 'rt'))} <span class="muted small">${g(x, 'nt')}天</span>` : '—', cls: (x) => cls(g(x, 'rt')) },
+    ];
+    $('rpRecent').innerHTML = table(cols, list.slice(rp.page * P, rp.page * P + P), { empty: '這段期間沒有點名紀錄' });
+    let h = '';
+    for (let i = 0; i < pages; i++) h += `<button class="btn small ${i === rp.page ? 'on' : ''}" data-p="${i}">${i + 1}</button>`;
+    $('rpPager').innerHTML = pages > 1 ? h : '';
+    $('rpPager').querySelectorAll('button').forEach((x) => x.addEventListener('click', () => { rp.page = +x.dataset.p; renderRpRecent(m); }));
+  }
+
   // ================================================================ 路由與事件
   let current = null;
   function route() {
     const h = location.hash.replace(/^#/, '') || 'overview';
     const [tab, arg] = h.split('/');
-    const t = ['overview', 'stock', 'backtest'].includes(tab) ? tab : 'overview';
+    const t = ['overview', 'stock', 'backtest', 'reports'].includes(tab) ? tab : 'overview';
     document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + t));
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === t));
     if (t === 'overview' && current !== 'overview') renderOverview();
     if (t === 'stock') renderStock(arg);
     if (t === 'backtest' && !bt.ran) { bt.ran = true; runBacktest(); }
+    if (t === 'reports') renderReports().then(() => Object.values(charts).forEach((c) => c.resize()));
     current = t;
     setTimeout(() => Object.values(charts).forEach((c) => c.resize()), 0);
     window.scrollTo(0, 0);
@@ -586,6 +781,7 @@
     if (current === 'overview') renderOverview();
     if (current === 'stock') renderStock();
     if (current === 'backtest' && bt.ran) runBacktest();
+    if (current === 'reports') renderReports();
   }
 
   function bind() {
@@ -618,6 +814,12 @@
     $('btForm').elements.to.value = fmtD(S.dates[S.N - 1]);
     $('btRun').addEventListener('click', runBacktest);
     $('btCsv').addEventListener('click', downloadCsv);
+
+    // 報告回測與預測
+    seg('rpMarket', (d) => { rp.mk = d.k; renderReports(); });
+    seg('rpH', (d) => { rp.h = d.h; renderReports(); });
+    $('rpCurveSel').addEventListener('change', (e) => { rp.curve = e.target.value; renderRpCurve(S.picks.markets[rp.mk]); });
+    $('rpRecentSel').addEventListener('change', (e) => { rp.recentR = e.target.value; rp.page = 0; renderRpRecent(S.picks.markets[rp.mk]); });
 
     $('themeBtn').addEventListener('click', () => {
       const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';

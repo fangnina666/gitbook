@@ -1,0 +1,60 @@
+name: 報告回測與預測
+
+# 報告同步進來（reports_his/result_*.md）或儀表板價格更新（dashboard/data/market.json）後，
+# 重新計算各報告選股的回測與最新一期的預測分數，輸出 dashboard/data/picks.json。
+# 只讀本 repo 的檔案，執行約 1～3 分鐘；美股收盤價用 yfinance 增量補抓並快取。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'reports_his/result_*.md'
+      - 'dashboard/data/market.json'
+      - 'dashboard/build/build_picks.py'
+      - 'dashboard/build/report_parsers.py'
+      - '.github/workflows/picks.yml'
+  schedule:
+    - cron: '50 22 * * *'     # 台灣 06:50 備援（美股收盤後、早上報告上線前）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: report-picks
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas yfinance
+
+      - name: Build picks.json
+        run: python dashboard/build/build_picks.py --fetch-us
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/picks.json dashboard/data/raw/us
+          if git diff --staged --quiet; then
+            echo "No changes"; exit 0
+          fi
+          git commit -q -m "chore(dashboard): update report backtest $(date -u +'%Y-%m-%d %H:%M') UTC"
+          # 同步與儀表板 workflow 也會 push 到 main，被搶先就 rebase 後重試
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

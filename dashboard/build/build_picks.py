@@ -1,0 +1,747 @@
+#!/usr/bin/env python3
+"""報告選股回測與預測
+
+把每份日報「當天點名的股票」抓出來，用之後的實際收盤價算：
+  - 1／5／20 個交易日後的報酬（扣來回成本）、勝率、贏大盤的比例、統計顯著性
+  - 每份報告「每天照單全收、持有 5 天」的資金曲線與最大回撤
+  - 走勢前推（walk-forward）的預測模型：只用「當時已經知道結果」的歷史訓練，
+    再拿去預測下一段，最後用同一套模型替最新一期的選股打分
+
+讀取：
+  ../../reports_his/result_*.md      各份報告（本 repo 內，由同步 workflow 帶進來）
+  ../data/wave.json                  WaveScore 每日前 30 名（build_data.py 產生）
+  ../data/raw/closes/*.json          台股每日收盤價與加權指數（build_data.py 的快取）
+  ../data/m/*.json                   每日法人買賣超（張）
+  ../data/raw/us/closes.json         美股收盤價快取（--fetch-us 時用 yfinance 補抓）
+
+輸出：
+  ../data/picks.json
+
+進場規則（保守，避免偷看未來）：報告檔名日期當天收盤後一定已經產出，
+所以一律在「檔名日期之後的第一個交易日收盤」進場。美股用檔名的 UTC 日期，同樣隔一個美股交易日收盤進場。
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import math
+import os
+import re
+import sys
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import report_parsers as RP  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+HORIZONS = (1, 5, 20)
+MAIN_H = 5
+COST = {"tw": 0.00585, "us": 0.001}   # 來回成本：台股手續費 0.1425%×2 + 證交稅 0.3%；美股約 0.1%
+BENCH_NAME = {"tw": "加權指數", "us": "S&P 500 (SPY)"}
+RECENT_DAYS = 20                       # 「近期選股表現」保留幾個交易日
+WIN = 0.15                             # 模型訓練目標截尾 ±15%
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def r4(x, n=4):
+    if x is None:
+        return None
+    try:
+        x = float(x)
+    except Exception:
+        return None
+    return None if not math.isfinite(x) else round(x, n)
+
+
+# ================================================================ 價格
+class Prices:
+    """一個市場的交易日、收盤價矩陣（停牌日沿用前值，最多 5 天）與大盤。"""
+
+    def __init__(self, dates, series: dict[str, dict[str, float]], bench: dict[str, float], ew: bool = False):
+        self.dates = dates
+        self.idx = {d: i for i, d in enumerate(dates)}
+        self.N = len(dates)
+        self.raw = {}
+        self.ff = {}
+        for code, s in series.items():
+            a = np.full(self.N, np.nan)
+            for d, v in s.items():
+                i = self.idx.get(d)
+                if i is not None and v and v > 0:
+                    a[i] = v
+            if np.isfinite(a).sum() < 2:
+                continue
+            self.raw[code] = a
+            f = a.copy()
+            last, gap = np.nan, 0
+            for i in range(self.N):
+                if np.isfinite(f[i]):
+                    last, gap = f[i], 0
+                elif np.isfinite(last) and gap < 5:
+                    f[i] = last
+                    gap += 1
+            self.ff[code] = f
+        b = np.full(self.N, np.nan)
+        for d, v in bench.items():
+            i = self.idx.get(d)
+            if i is not None and v:
+                b[i] = v
+        last = np.nan
+        for i in range(self.N):
+            if np.isfinite(b[i]):
+                last = b[i]
+            else:
+                b[i] = last
+        self.bench = b
+        # 全市場等權平均指數：每天所有股票報酬的平均（漲跌幅限制 ±10%，截在 ±11% 去掉資料錯誤）。
+        # 加權指數被權值股主導，等權指數才代表「隨便挑一檔股票」的平均結果，用來衡量選股能力。
+        self.ew = None
+        if ew and self.ff:
+            M = np.vstack(list(self.ff.values()))
+            with np.errstate(invalid="ignore", divide="ignore"):
+                r = M[:, 1:] / M[:, :-1] - 1
+            r[~np.isfinite(r)] = np.nan
+            r = np.clip(r, -0.11, 0.11)
+            cnt = np.isfinite(r).sum(axis=0)
+            m = np.where(cnt > 50, np.nansum(r, axis=0) / np.maximum(cnt, 1), 0.0)
+            self.ew = np.concatenate([[1.0], np.cumprod(1 + m)])
+
+    def ref(self):
+        """選股能力的比較基準：台股用等權指數，美股（沒有全市場資料）用大盤。"""
+        return self.ew if self.ew is not None else self.bench
+
+    def first_after(self, d: str):
+        """檔名日期之後的第一個交易日 index（沒有就 None）。"""
+        lo, hi = 0, self.N
+        while lo < hi:
+            m = (lo + hi) // 2
+            if self.dates[m] <= d:
+                lo = m + 1
+            else:
+                hi = m
+        return lo if lo < self.N else None
+
+    def last_upto(self, d: str):
+        i = self.first_after(d)
+        return (self.N - 1) if i is None else i - 1
+
+
+def load_tw_prices(data: Path) -> Prices:
+    closes = {}
+    for f in sorted((data / "raw/closes").glob("*.json")):
+        closes.update(json.loads(f.read_text(encoding="utf-8")))
+    dates = sorted(d for d, v in closes.items() if len(v) > 500)
+    series = defaultdict(dict)
+    bench = {}
+    for d in dates:
+        for c, v in closes[d].items():
+            if c == "TAIEX":
+                bench[d] = v
+            elif re.fullmatch(r"\d{4}", c):
+                series[c][d] = v
+    if len(bench) < len(dates) * 0.8:  # 加權指數缺太多就用 0050
+        bench = {d: closes[d].get("0050") for d in dates if closes[d].get("0050")}
+    log(f"💲 台股收盤價 {len(dates)} 天（{dates[0]}~{dates[-1]}），{len(series)} 檔")
+    return Prices(dates, series, bench, ew=True)
+
+
+def load_tw_flows(data: Path, px: Prices):
+    """{code: array(外資+投信 買賣超 張)}，對齊 px.dates。"""
+    out = {}
+    for f in sorted((data / "m").glob("*.json")):
+        j = json.loads(f.read_text(encoding="utf-8"))
+        for c, arr in j["s"].items():
+            a = out.get(c)
+            if a is None:
+                a = out[c] = np.full(px.N, np.nan)
+            for k, d in enumerate(j["dates"]):
+                i = px.idx.get(d)
+                if i is not None and arr[1][k] is not None:
+                    a[i] = (arr[1][k] or 0) + (arr[2][k] or 0)
+    return out
+
+
+def load_us_prices(path: Path):
+    if not path.exists():
+        return None
+    j = json.loads(path.read_text(encoding="utf-8"))
+    s = j.get("s") or {}
+    bench = s.pop("SPY", None)
+    if not bench:
+        return None
+    dates = sorted(bench)
+    log(f"💲 美股收盤價 {len(dates)} 天，{len(s)} 檔")
+    return Prices(dates, s, bench)
+
+
+def fetch_us(path: Path, tickers: set[str], start: str):
+    """用 yfinance 補抓美股收盤價（只在 GitHub Actions 等可連線環境執行）。"""
+    import pandas as pd
+    import yfinance as yf
+
+    j = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"s": {}}
+    s = j.setdefault("s", {})
+    want = sorted(set(tickers) | {"SPY"})
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    # 已經有到最近交易日的就跳過；每次全部重抓最近 10 天以補齊
+    latest = max((max(v) for v in s.values() if v), default="")
+    stale = [t for t in want if t not in s]
+    keep = [t for t in want if t in s]
+    jobs = []
+    if stale:
+        jobs.append((stale, start))
+    if keep:
+        since = (pd.Timestamp(latest or start) - pd.Timedelta(days=14)).strftime("%Y%m%d")
+        jobs.append((keep, since))
+    for lst, since in jobs:
+        for k in range(0, len(lst), 80):
+            batch = [t.replace(".", "-") for t in lst[k:k + 80]]
+            try:
+                df = yf.download(batch, start=pd.Timestamp(since).strftime("%Y-%m-%d"), interval="1d",
+                                 auto_adjust=True, progress=False, group_by="column", threads=True)
+            except Exception as e:
+                log(f"   ⚠️ yfinance 失敗：{e}")
+                continue
+            if df is None or df.empty:
+                continue
+            close = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]].rename(columns={"Close": batch[0]})
+            for col in close.columns:
+                t = str(col).replace("-", ".")
+                ser = close[col].dropna()
+                if ser.empty:
+                    continue
+                dst = s.setdefault(t, {})
+                for ts, v in ser.items():
+                    dst[pd.Timestamp(ts).strftime("%Y%m%d")] = round(float(v), 4)
+            log(f"   🇺🇸 美股 {k + len(batch)}/{len(lst)}（自 {since}）")
+    j["updated"] = today
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(j, separators=(",", ":")), encoding="utf-8")
+
+
+# ================================================================ 讀報告
+def load_picks(reports_dir: Path, wave_path: Path):
+    """回傳 {report_id: [(file_date, [ {code, sub, rank} ])]}，同一天多份檔案取最新一份。"""
+    out = {}
+    meta = {}
+    for rid, name, prefix, fn, market in RP.REPORTS:
+        by_date = {}
+        for f in sorted(glob.glob(str(reports_dir / f"{prefix}*.md"))):
+            m = re.search(r"_(\d{8})(?:_(\d{6}))?\.md$", f)
+            if not m:
+                continue
+            d, t = m.group(1), m.group(2) or ""
+            try:
+                text = Path(f).read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if RP.failed(text):
+                continue
+            picks = fn(text)
+            if not picks:
+                continue
+            if d not in by_date or t > by_date[d][0]:
+                by_date[d] = (t, picks, os.path.basename(f))
+        out[rid] = [(d, v[1], v[2]) for d, v in sorted(by_date.items())]
+        meta[rid] = {"id": rid, "name": name, "market": market}
+        avg = sum(len(x[1]) for x in out[rid]) / max(1, len(out[rid]))
+        log(f"📄 {name}：{len(out[rid])} 天，平均每天 {avg:.1f} 檔")
+    # WaveScore：前 10 名 vs 11–30 名
+    if wave_path.exists():
+        w = json.loads(wave_path.read_text(encoding="utf-8"))
+        lst = []
+        for d, rows in sorted(w["days"].items()):
+            picks = [{"code": r[0], "sub": "前 10 名" if r[1] <= 10 else "11–30 名", "rank": r[1]}
+                     for r in rows if re.fullmatch(r"[1-9]\d{3}", str(r[0]))]
+            if picks:
+                lst.append((d, picks, f"wave_score_report_{d}.xlsx"))
+        out["wave"] = lst
+        meta["wave"] = {"id": "wave", "name": "WaveScore 智能解說", "market": "tw"}
+        log(f"📄 WaveScore：{len(lst)} 天")
+    return out, meta
+
+
+# ================================================================ 回測
+def realize(px: Prices, code: str, e: int, h: int, cost: float):
+    """從 e 收盤進場、持有 h 個交易日的 (淨報酬, 大盤報酬, 等權市場報酬)；資料不足回傳 None。"""
+    a = px.ff.get(code)
+    if a is None or e is None or e + h >= px.N:
+        return None
+    p0, p1 = a[e], a[e + h]
+    b0, b1 = px.bench[e], px.bench[e + h]
+    if not (np.isfinite(p0) and np.isfinite(p1) and np.isfinite(b0) and np.isfinite(b1)):
+        return None
+    # 只有進場當天真的有成交價才算（避免用到停牌前的舊價）
+    if not np.isfinite(px.raw[code][e]):
+        return None
+    ref = px.ref()
+    return p1 / p0 - 1 - cost, b1 / b0 - 1, ref[e + h] / ref[e] - 1
+
+
+def to_date(px: Prices, code: str, e: int, cost: float):
+    """持有中的部位：進場到最新收盤的報酬（含成本）。"""
+    a = px.ff.get(code)
+    if a is None or e is None or e >= px.N - 1:
+        return None
+    j = px.N - 1
+    while j > e and not np.isfinite(a[j]):
+        j -= 1
+    if j <= e or not np.isfinite(a[e]):
+        return None
+    return a[j] / a[e] - 1 - cost, px.bench[j] / px.bench[e] - 1, j - e
+
+
+def _cohort_t(rows, key, h):
+    """以「進場日」為一組先平均，再算 t 值；持有期重疊，所以有效樣本數用 天數/h。"""
+    by = defaultdict(list)
+    for r in rows:
+        by[r["e"]].append(key(r))
+    days = sorted(by)
+    coh = np.array([np.mean(by[d]) for d in days])
+    n_eff = max(1.0, len(coh) / h)
+    sd = coh.std(ddof=1) if len(coh) > 1 else float("nan")
+    t = coh.mean() / (sd / math.sqrt(n_eff)) if sd and sd > 0 else float("nan")
+    half = len(days) // 2
+    h1 = coh[:half].mean() if half >= 3 else float("nan")
+    h2 = coh[half:].mean() if len(days) - half >= 3 else float("nan")
+    return len(days), t, h1, h2
+
+
+def summarize(rows, h):
+    """rows: list of dict(e, net, bench, ref)。
+
+    exc  = 扣成本後的報酬 − 加權指數（實際操作有沒有贏大盤）
+    sel  = 扣成本前的報酬 − 全市場等權平均（選股能力：挑的股票有沒有比隨便挑一檔好）
+    """
+    if not rows:
+        return None
+    net = np.array([r["net"] for r in rows])
+    exc = np.array([r["net"] - r["bench"] for r in rows])
+    sel = np.array([r["net"] + r["cost"] - r["ref"] for r in rows])
+    days, t, h1, h2 = _cohort_t(rows, lambda r: r["net"] - r["bench"], h)
+    _, ts, s1, s2 = _cohort_t(rows, lambda r: r["net"] + r["cost"] - r["ref"], h)
+    return {
+        "n": int(len(rows)), "days": int(days),
+        "avg": r4(net.mean()), "med": r4(np.median(net)), "win": r4((net > 0).mean(), 3),
+        "exc": r4(exc.mean()), "beat": r4((exc > 0).mean(), 3), "t": r4(t, 2), "h1": r4(h1), "h2": r4(h2),
+        "sel": r4(sel.mean()), "sbeat": r4((sel > 0).mean(), 3), "ts": r4(ts, 2), "s1": r4(s1), "s2": r4(s2),
+        "best": r4(net.max()), "worst": r4(net.min()),
+    }
+
+
+def verdict(st, k="t", a="h1", b="h2", what="大盤"):
+    """依 5 日超額報酬的 t 值與前後半段是否同號，給一句白話結論。"""
+    if not st or st["days"] < 20 or st.get(k) is None:
+        return "樣本不足"
+    t, h1, h2 = st[k], st[a], st[b]
+    same = h1 is not None and h2 is not None and (h1 > 0) == (h2 > 0)
+    if t >= 2 and same:
+        return f"顯著贏{what}"
+    if t <= -2 and same:
+        return f"顯著輸{what}"
+    if t >= 1:
+        return f"略贏{what}（證據弱）"
+    if t <= -1:
+        return f"略輸{what}（證據弱）"
+    return f"跟{what}差不多"
+
+
+def calendar_curve(px: Prices, entries, h: int, cost: float):
+    """每天照單全收、每批持有 h 天、資金分 h 份輪流投入的資金曲線。
+
+    entries: {e: [code,...]}。回傳 (dates, equity, bench_equity, stats)。
+    """
+    if not entries:
+        return None
+    start = min(entries)
+    N = px.N
+    port = np.zeros(N)
+    for e, codes in entries.items():
+        ok = [c for c in codes if c in px.ff and np.isfinite(px.raw[c][e])]
+        if not ok:
+            continue
+        w = 1.0 / h / len(ok)
+        for c in ok:
+            a = px.ff[c]
+            for t in range(e + 1, min(N, e + h + 1)):
+                if np.isfinite(a[t]) and np.isfinite(a[t - 1]) and a[t - 1] > 0:
+                    port[t] += w * (a[t] / a[t - 1] - 1)
+            # 成本：進場那天扣一半、出場那天扣一半
+            port[e] -= w * cost / 2 if e > start else 0
+            if e + h < N:
+                port[e + h] -= w * cost / 2
+    seg = slice(start, N)
+    eq = np.cumprod(1 + port[seg])
+    b = px.bench[seg] / px.bench[start]
+    ref = px.ew[seg] / px.ew[start] if px.ew is not None else None
+    peak = np.maximum.accumulate(eq)
+    mdd = float((eq / peak - 1).min())
+    bpeak = np.maximum.accumulate(b)
+    days = len(eq)
+    ann = eq[-1] ** (252 / max(1, days)) - 1
+    vol = port[seg].std() * math.sqrt(252)
+    return {
+        "dates": px.dates[start:],
+        "eq": [r4(x * 100, 2) for x in eq],
+        "bench": [r4(x * 100, 2) for x in b],
+        "ew": [r4(x * 100, 2) for x in ref] if ref is not None else None,
+        "ewret": r4(ref[-1] - 1) if ref is not None else None,
+        "ret": r4(eq[-1] - 1), "bret": r4(b[-1] - 1),
+        "mdd": r4(mdd), "bmdd": r4(float((b / bpeak - 1).min())),
+        "ann": r4(ann), "sharpe": r4(ann / vol if vol > 0 else None, 2),
+    }
+
+
+# ================================================================ 特徵與預測模型
+def features(px: Prices, flows, code: str, s: int):
+    """在訊號日 s（含）以前就知道的資訊：近 5／20 日漲幅、20 日波動、近 5 日法人（外資+投信）買超天數。"""
+    a = px.ff.get(code)
+    if a is None or s is None or s < 1:
+        return None
+
+    def ret(n):
+        if s - n < 0 or not (np.isfinite(a[s]) and np.isfinite(a[s - n])):
+            return np.nan
+        return a[s] / a[s - n] - 1
+
+    r = a[max(0, s - 20):s + 1]
+    d = np.diff(r) / r[:-1] if len(r) > 2 else np.array([])
+    d = d[np.isfinite(d)]
+    vol = d.std() if len(d) >= 5 else np.nan
+    pos5 = np.nan
+    if flows is not None and code in flows:
+        f = flows[code][max(0, s - 4):s + 1]
+        f = f[np.isfinite(f)]
+        if len(f):
+            pos5 = float((f > 0).sum())
+    return {"mom5": ret(5), "mom20": ret(20), "vol20": vol, "inst5": pos5}
+
+
+# 模型用的數值特徵。實測過近 5／20 日漲幅、20 日波動、法人買超天數、跨報告共識數，
+# 樣本外都沒有穩定的預測力（後半段甚至反向），所以模型只用「被哪份報告的哪一組點名」；
+# 這些特徵仍會算出來放在表格裡當參考。要再試可以把名稱加回這個 list。
+NUM_FEATS: list[str] = []
+LAMBDA = 100.0
+
+
+def design(rows, sub_keys, mu=None, sd=None):
+    """rows → X（標準化數值特徵＋各報告分組的 0/1 欄＋截距）。缺值補 0（= 平均）。"""
+    num = np.array([[r[k] if r.get(k) is not None and np.isfinite(r[k]) else np.nan for k in NUM_FEATS] for r in rows],
+                   dtype=float).reshape(len(rows), len(NUM_FEATS))
+    if not NUM_FEATS:
+        mu, sd = np.zeros(0), np.ones(0)
+    elif mu is None:
+        mu = np.nanmean(num, axis=0)
+        sd = np.nanstd(num, axis=0)
+        mu = np.where(np.isfinite(mu), mu, 0)
+        sd = np.where((sd > 0) & np.isfinite(sd), sd, 1)
+    z = (num - mu) / sd
+    z = np.clip(np.nan_to_num(z, nan=0.0), -4, 4)
+    oh = np.array([[1.0 if k in r["subs"] else 0.0 for k in sub_keys] for r in rows], dtype=float).reshape(len(rows), len(sub_keys))
+    X = np.hstack([np.ones((len(rows), 1)), z, oh])
+    return X, mu, sd
+
+
+def ridge(X, y, lam):
+    p = X.shape[1]
+    P = np.eye(p) * lam
+    P[0, 0] = 0  # 截距不懲罰
+    return np.linalg.solve(X.T @ X + P, X.T @ y)
+
+
+def spearman(a, b):
+    if len(a) < 5:
+        return None
+    ra = np.argsort(np.argsort(a))
+    rb = np.argsort(np.argsort(b))
+    if ra.std() == 0 or rb.std() == 0:
+        return None
+    return float(np.corrcoef(ra, rb)[0, 1])
+
+
+def walk_forward(px: Prices, units, sub_keys, h=MAIN_H, lam=LAMBDA, step=10, min_train=400):
+    """units: list of dict(e, s, code, subs, feats..., y=超額報酬 or None)。
+
+    每 step 個交易日重新訓練一次，只用「出場日 < 預測日訊號」的樣本，預測接下來 step 天的選股。
+    回傳 (oos 預測 list, 評估結果, 最終模型)。
+    """
+    by_e = defaultdict(list)
+    for u in units:
+        by_e[u["e"]].append(u)
+    es = sorted(by_e)
+    oos = []
+    cur = None
+    last_fit = -10 ** 9
+    for e in es:
+        if e - last_fit >= step or cur is None:
+            train = [u for u in units if u["y"] is not None and u["e"] + h < e]
+            if len(train) >= min_train:
+                X, mu, sd = design(train, sub_keys)
+                y = np.clip(np.array([u["y"] for u in train]), -WIN, WIN)
+                cur = (ridge(X, y, lam), mu, sd)
+                last_fit = e
+        if cur is None:
+            continue
+        beta, mu, sd = cur
+        X, _, _ = design(by_e[e], sub_keys, mu, sd)
+        for u, p in zip(by_e[e], X @ beta):
+            oos.append({**u, "pred": float(p)})
+    # 最終模型：用全部已實現的樣本
+    train = [u for u in units if u["y"] is not None]
+    final = None
+    if len(train) >= min_train // 2:
+        X, mu, sd = design(train, sub_keys)
+        y = np.clip(np.array([u["y"] for u in train]), -WIN, WIN)
+        final = (ridge(X, y, lam), mu, sd)
+    return oos, final
+
+
+def _bucket_stats(us):
+    if not us:
+        return {"n": 0, "sel": None, "net": None, "win": None, "bx": None, "beat": None}
+    y = np.array([u["y"] for u in us])
+    net = np.array([u["net"] for u in us])
+    bx = np.array([u["bx"] for u in us])
+    return {"n": int(len(us)), "sel": r4(y.mean()), "net": r4(net.mean()), "win": r4((net > 0).mean(), 3),
+            "bx": r4(bx.mean()), "beat": r4((bx > 0).mean(), 3)}
+
+
+def evaluate(oos, h=MAIN_H):
+    """樣本外（每次只用過去資料訓練）的預測力：每日 rank IC、依預測分 5 組的實際表現。"""
+    done = [u for u in oos if u["y"] is not None]
+    if len(done) < 100:
+        return None
+    by_e = defaultdict(list)
+    for u in done:
+        by_e[u["e"]].append(u)
+    ics = []
+    for e, lst in sorted(by_e.items()):
+        ic = spearman(np.array([u["pred"] for u in lst]), np.array([u["y"] for u in lst]))
+        if ic is not None:
+            ics.append(ic)
+    ics = np.array(ics)
+    n_eff = max(1.0, len(ics) / h)
+    ic_t = ics.mean() / (ics.std(ddof=1) / math.sqrt(n_eff)) if len(ics) > 2 and ics.std() > 0 else float("nan")
+    half = len(ics) // 2
+    # 依「當天」預測值分 5 組（每天各自排序，避免不同時期的水準差異）
+    q = defaultdict(list)
+    for e, lst in by_e.items():
+        if len(lst) < 5:
+            continue
+        order = np.argsort([u["pred"] for u in lst])
+        for rank, k in enumerate(order):
+            q[min(4, int(rank * 5 / len(lst)))].append(lst[k])
+    quint = [{"q": k + 1, **_bucket_stats(q[k])} for k in range(5)]
+    base = _bucket_stats(done)
+    return {
+        "n": int(len(done)), "days": int(len(by_e)),
+        "ic": r4(ics.mean(), 3) if len(ics) else None, "ic_t": r4(ic_t, 2),
+        "ic_h1": r4(ics[:half].mean(), 3) if half else None, "ic_h2": r4(ics[half:].mean(), 3) if half else None,
+        "ic_pos": r4((ics > 0).mean(), 3) if len(ics) else None,
+        "quint": quint, "base": base,
+    }
+
+
+# ================================================================ 主流程
+def build_market(market, px, flows, picks, meta, names):
+    """回傳這個市場的報告統計、資金曲線、模型與今日預測。"""
+    cost = COST[market]
+    rids = [r for r in picks if meta[r]["market"] == market]
+    reports = []
+    units_map = {}     # (e, code) → unit
+    recent = []
+    latest_rows = []
+    for rid in rids:
+        days = picks[rid]
+        stats = {}
+        rows_by = defaultdict(lambda: defaultdict(list))   # sub → h → rows
+        entries = defaultdict(list)
+        sub_order = []
+        n_used = 0
+        for d, plist, fname in days:
+            e = px.first_after(d)
+            s = px.last_upto(d)
+            for p in plist:
+                if p["sub"] not in sub_order:
+                    sub_order.append(p["sub"])
+                if e is not None:
+                    key = (e, p["code"])
+                    u = units_map.get(key)
+                    if u is None:
+                        u = units_map[key] = {"e": e, "s": s, "code": p["code"], "subs": set(), "d": d}
+                    u["subs"].add(f"{rid}:{p['sub']}")
+                    entries[e].append(p["code"])
+                    for h in HORIZONS:
+                        rz = realize(px, p["code"], e, h, cost)
+                        if rz:
+                            row = {"e": e, "net": rz[0], "bench": rz[1], "ref": rz[2], "cost": cost}
+                            rows_by[p["sub"]][h].append(row)
+                            rows_by["全部"][h].append(row)
+                            n_used += h == 1
+        for sub in ["全部"] + sub_order:
+            stats[sub] = {str(h): summarize(rows_by[sub][h], h) for h in HORIZONS}
+            stats[sub]["verdict"] = verdict(stats[sub][str(MAIN_H)])
+            stats[sub]["verdict_sel"] = verdict(stats[sub][str(MAIN_H)], "ts", "s1", "s2", "隨機選股")
+        curve = calendar_curve(px, {e: list(dict.fromkeys(c)) for e, c in entries.items()}, MAIN_H, cost)
+        last = days[-1] if days else None
+        reports.append({
+            **meta[rid], "subs": ["全部"] + sub_order, "stats": stats, "curve": curve,
+            "first": days[0][0] if days else None, "last": last[0] if last else None,
+            "last_file": last[2] if last else None, "n_days": len(days),
+            "avg_picks": r4(sum(len(x[1]) for x in days) / max(1, len(days)), 1),
+        })
+        # 近期選股（最近 RECENT_DAYS 個交易日的檔案）實際表現
+        cutoff = px.dates[max(0, px.N - RECENT_DAYS)]
+        for d, plist, fname in days:
+            if d < cutoff:
+                continue
+            e = px.first_after(d)
+            for p in plist:
+                rz = {h: realize(px, p["code"], e, h, cost) for h in HORIZONS}
+                td = to_date(px, p["code"], e, cost)
+                recent.append([
+                    rid, d, p["code"], p["sub"], p["rank"], px.dates[e] if e is not None else None,
+                    *[r4(rz[h][0]) if rz[h] else None for h in HORIZONS],
+                    r4(rz[MAIN_H][0] - rz[MAIN_H][1]) if rz[MAIN_H] else None,
+                    r4(td[0]) if td else None, r4(td[0] - td[1]) if td else None, td[2] if td else None,
+                ])
+        if last:
+            latest_rows.append((rid, last))
+
+    # ---- 預測模型（以「進場日 × 股票」為一筆）
+    units = list(units_map.values())
+    cons = defaultdict(int)
+    for u in units:
+        cons[(u["e"], u["code"])] = len({k.split(":")[0] for k in u["subs"]})
+    for u in units:
+        f = features(px, flows, u["code"], u["s"]) or {}
+        u.update(f)
+        u["consensus"] = cons[(u["e"], u["code"])]
+        rz = realize(px, u["code"], u["e"], MAIN_H, cost)
+        # 模型目標：選股超額（扣成本前報酬 − 等權市場），只比「同一天裡哪檔比較好」，不受大盤漲跌影響
+        u["y"] = (rz[0] + cost - rz[2]) if rz else None
+        u["net"], u["bx"] = (rz[0], rz[0] - rz[1]) if rz else (None, None)
+    sub_keys = sorted({k for u in units for k in u["subs"]})
+    oos, final = walk_forward(px, units, sub_keys)
+    ev = evaluate(oos)
+    model = None
+    if ev and final:
+        beta, mu, sd = final
+        names_x = ["截距"] + NUM_FEATS + sub_keys
+        model = {**ev, "coef": {k: r4(v, 5) for k, v in zip(names_x, beta.tolist())},
+                 "from": px.dates[min(u["e"] for u in oos)] if oos else None}
+
+    # ---- 最新一期選股打分（每份報告最新一份；進場日可能還沒到）
+    today = []
+    if model:
+        beta, mu, sd = final
+        groups = {}
+        for rid, (d, plist, fname) in latest_rows:
+            # 只拿最近 7 天內的報告來打分，太舊的不算「今日」
+            if px.dates and d < px.dates[max(0, px.N - 6)]:
+                continue
+            s = px.last_upto(d)
+            for p in plist:
+                g = groups.get(p["code"])
+                if g is None:
+                    g = groups[p["code"]] = {"code": p["code"], "subs": set(), "s": s, "reports": []}
+                g["subs"].add(f"{rid}:{p['sub']}")
+                g["s"] = max(g["s"], s)
+                g["reports"].append({"r": rid, "sub": p["sub"], "rk": p["rank"], "d": d})
+        rows = []
+        for g in groups.values():
+            f = features(px, flows, g["code"], g["s"]) or {}
+            g.update(f)
+            g["consensus"] = len({k.split(":")[0] for k in g["subs"]})
+            rows.append(g)
+        if rows:
+            X, _, _ = design(rows, sub_keys, mu, sd)
+            preds = X @ beta
+            pr = np.round(preds, 7)
+            # 平均名次（同分同名次），0 = 最低
+            order = [float((pr < v).sum() + ((pr == v).sum() - 1) / 2) for v in pr]
+            for g, pv, rk in zip(rows, preds, order):
+                # 分數 = 在這一期名單裡的百分位；對應的五分組就用歷史樣本外同一組的實際表現
+                pct = int(round(100 * rk / max(1, len(rows) - 1)))
+                qk = min(4, int(rk * 5 / len(rows)))
+                today.append({
+                    "c": g["code"], "n": names.get(g["code"], ""), "score": pct, "pred": r4(pv, 5),
+                    "qk": qk + 1, "cons": g["consensus"], "reports": g["reports"],
+                    "mom5": r4(g.get("mom5")), "mom20": r4(g.get("mom20")),
+                    "inst5": None if g.get("inst5") is None or not np.isfinite(g.get("inst5")) else int(g["inst5"]),
+                    "asof": px.dates[g["s"]] if g["s"] is not None and g["s"] >= 0 else None,
+                })
+        today.sort(key=lambda x: -x["pred"])
+    return {
+        "bench": BENCH_NAME[market], "cost": cost, "price_from": px.dates[0], "price_to": px.dates[-1],
+        "reports": reports, "model": model, "today": today,
+        "recent_fields": ["r", "d", "c", "sub", "rk", "ed"] + [f"r{h}" for h in HORIZONS] + [f"x{MAIN_H}", "rt", "xt", "nt"],
+        "recent": recent,
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--reports", default=str(HERE.parent.parent / "reports_his"))
+    ap.add_argument("--data", default=str(HERE.parent / "data"))
+    ap.add_argument("--fetch-us", action="store_true", help="用 yfinance 補抓美股收盤價")
+    a = ap.parse_args()
+    data = Path(a.data)
+    picks, meta = load_picks(Path(a.reports), data / "wave.json")
+
+    names = {}
+    mp = data / "meta.json"
+    if mp.exists():
+        names = {c: v[0] for c, v in json.loads(mp.read_text(encoding="utf-8")).get("names", {}).items()}
+
+    out = {"updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "horizons": list(HORIZONS),
+           "main_h": MAIN_H, "markets": {}}
+
+    px = load_tw_prices(data)
+    flows = load_tw_flows(data, px)
+    out["markets"]["tw"] = build_market("tw", px, flows, picks, meta, names)
+
+    us_path = data / "raw/us/closes.json"
+    if a.fetch_us and picks.get("us"):
+        tick = {p["code"] for _, pl, _ in picks["us"] for p in pl}
+        try:
+            fetch_us(us_path, tick, min(d for d, _, _ in picks["us"]))
+        except Exception as e:
+            log(f"⚠️ 美股價格補抓失敗：{e}")
+    upx = load_us_prices(us_path)
+    if upx and upx.N > 30:
+        out["markets"]["us"] = build_market("us", upx, None, picks, meta, {})
+    else:
+        last = picks.get("us", [])[-1] if picks.get("us") else None
+        out["markets"]["us"] = {"bench": BENCH_NAME["us"], "pending": True,
+                                "note": "美股收盤價尚未抓取（第一次排程執行後就會出現）",
+                                "n_days": len(picks.get("us", [])),
+                                "latest": {"d": last[0], "picks": [p["code"] for p in last[1]]} if last else None}
+
+    for mk, m in out["markets"].items():
+        if m.get("model"):
+            pass
+    (data / "picks.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    sz = (data / "picks.json").stat().st_size
+    log(f"✅ picks.json {sz / 1024:.0f} KB")
+    for mk, m in out["markets"].items():
+        for r in m.get("reports", []):
+            s = r["stats"]["全部"][str(MAIN_H)]
+            if s:
+                log(f"   {r['name']:<14} 5日 n={s['n']:>5} 淨 {s['avg']:+.2%} 對大盤 {s['exc']:+.2%} (t={s['t']}) 選股 {s['sel']:+.2%} (t={s['ts']}) 勝率 {s['win']:.0%} → {r['stats']['全部']['verdict']}／{r['stats']['全部']['verdict_sel']}")
+        if m.get("model"):
+            md = m["model"]
+            log(f"   [{mk}] 模型樣本外：IC {md['ic']} (t={md['ic_t']}, 前半 {md['ic_h1']} 後半 {md['ic_h2']})")
+            log(f"        五分組選股超額 {[q['sel'] for q in md['quint']]}，淨報酬 {[q['net'] for q in md['quint']]}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

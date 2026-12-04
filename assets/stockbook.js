@@ -174,7 +174,7 @@
     });
   }
 
-  function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
   function enhanceStockCards(root) {
     root.querySelectorAll('p').forEach(function (p) {
@@ -199,41 +199,202 @@
 
   var NUM_RE = /^[+\-−]?\$?[\d,]+(\.\d+)?\s?(%|倍|張|元|M|B|K)?$/;
 
+  // ---------- 寬表格：緊湊模式＋欄位挑選 ----------
+  // 英文或過長的欄名換成中文短名（滑鼠停在表頭可看原名）
+  var SHORT = {
+    'ticker': '代號', 'name': '名稱', '股票代號': '代號', '股票名稱': '名稱', '股票名稱(標籤)': '名稱',
+    '產業名稱': '產業', '最新日': '日期', '最新買超': '最新買超(張)',
+    'recent_pos_days': '近期買超天數', 'small_recent_days': '小量天數', 'accel_ratio': '加速比',
+    'accel_score': '加速分', 'decay_score': '衰退分', 'z_recent': '近期Z值',
+    '資料來源SID': '來源', '來源SID': '來源', '合理價格參考': '合理價', '上漲潛力判斷': '上漲潛力',
+    '股價趨勢標籤': '趨勢標籤', '分點連買天數': '分點連買', '分點變化率': '分點Δ',
+    'broker_focus_score': '分點集中分', '法人Z分數_norm': '法人Z', '連買天數': '法人連買',
+    '法人急買倍數': '急買倍數', '法人Δ變化率_norm': '法人Δ', 'inst_acc_score': '法人累積分',
+    'inst_surge_score': '法人爆量分', '最近一日股價': '股價', '近段漲幅(%)': '近段%',
+    'wave_score': 'WaveScore', '價格有效天數': '有效天數', '漲幅_5D(%)': '5日%',
+    '漲幅_10D(%)': '10日%', '漲幅_20D(%)': '20日%', 'price_trigger': '觸發價差',
+    'first_up_5d_ret_pct': '啟動5日%'
+  };
+  // 預設隱藏的次要欄位（內部計算分數、來源編號），可在「挑選欄位」打開
+  var MINOR = [
+    'recent_pos_days', 'small_recent_days', 'decay_score', 'z_recent', '資料來源SID', '來源SID',
+    '分點佔比', '分點連買天數', '分點變化率', 'broker_focus_score', '法人Z分數_norm', '法人佔比',
+    '連買天數', '法人急買倍數', '法人Δ變化率_norm', 'inst_acc_score', 'inst_surge_score',
+    'price_trigger', '成交量'
+  ];
+  var EMPTY = { '': 1, 'nan': 1, 'NaN': 1, 'None': 1, '暫無資訊': 1, '資料不足': 1, '—': 1, '-': 1, 'N/A': 1 };
+  var COMPACT_MIN_COLS = 6;
+  var COLS_KEY = 'stockbook-cols:';
+
+  // 只改顯示：長小數取兩位、大數字改「萬」、8 碼日期改 MM/DD
+  function fmtCell(v, h) {
+    if (/^\d{8}$/.test(v) && /^20\d{2}[01]\d[0-3]\d$/.test(v)) return v.slice(4, 6) + '/' + v.slice(6);
+    var pct = /%|漲幅|ret/i.test(h);
+    if (/^-?\d+\.\d+%?$/.test(v)) {
+      var x = parseFloat(v);
+      if (h === '最新買超') return Math.round(x / 1000).toLocaleString('zh-TW');
+      if (Math.abs(x) >= 100000) return (x / 10000).toLocaleString('zh-TW', { maximumFractionDigits: 1 }) + '萬';
+      if (pct) return (x > 0 ? '+' : '') + x.toFixed(1) + '%';
+      if (/\.\d{3,}$/.test(v)) return x.toFixed(Math.abs(x) >= 100 ? 0 : 2);
+    }
+    if (pct && /^-?\d+$/.test(v) && /\(%\)|%$/.test(h)) return (+v > 0 ? '+' : '') + v + '%';
+    if (EMPTY[v] && v !== '') return '—';
+    return v;
+  }
+
+  function colKey(heads) {
+    return COLS_KEY + heads.join('|');
+  }
+  function loadCols(heads) {
+    try {
+      var v = JSON.parse(localStorage.getItem(colKey(heads)) || 'null');
+      return Array.isArray(v) ? v : null;
+    } catch (e) { return null; }
+  }
+  function saveCols(heads, visible) {
+    try { localStorage.setItem(colKey(heads), JSON.stringify(visible)); } catch (e) {}
+  }
+  function clearCols(heads) {
+    try { localStorage.removeItem(colKey(heads)); } catch (e) {}
+  }
+
+  function applyCols(table, info, visible) {
+    var shown = 0;
+    info.forEach(function (c) {
+      var on = visible.indexOf(c.h) !== -1;
+      if (on) shown++;
+      c.cells.forEach(function (td) { td.classList.toggle('sb-hide', !on); });
+    });
+    var box = table.closest('.sb-table-box');
+    if (!box) return;
+    var count = box.querySelector('.sb-cols-count');
+    if (count) count.textContent = '欄位 ' + shown + '／' + info.length;
+    box.querySelectorAll('.sb-chip-col').forEach(function (b) {
+      b.setAttribute('aria-pressed', visible.indexOf(b.dataset.col) !== -1 ? 'true' : 'false');
+    });
+  }
+
+  function buildColumnPicker(table, wrap, info, heads) {
+    var defaults = info.filter(function (c) { return !c.why; }).map(function (c) { return c.h; });
+    var visible = loadCols(heads) || defaults.slice();
+
+    var box = document.createElement('div');
+    box.className = 'sb-table-box';
+    wrap.parentNode.insertBefore(box, wrap);
+
+    var consts = info.filter(function (c) { return c.why === '全部相同' && c.vals[0]; });
+    var pick = document.createElement('details');
+    pick.className = 'sb-cols';
+    pick.innerHTML = '<summary><span class="sb-cols-count"></span><span class="sb-cols-toggle">挑選欄位</span></summary>' +
+      '<div class="sb-cols-chips">' +
+      info.map(function (c) {
+        return '<button type="button" class="sb-chip-col" data-col="' + esc(c.h) + '"' +
+          (c.why ? ' data-why="' + esc(c.why) + '"' : '') + ' title="' + esc(c.h) + '">' + esc(SHORT[c.h] || c.h) + '</button>';
+      }).join('') +
+      '<button type="button" class="sb-chip-reset">還原建議</button></div>';
+    box.appendChild(pick);
+
+    if (consts.length) {
+      var note = document.createElement('p');
+      note.className = 'sb-cols-note';
+      note.innerHTML = consts.map(function (c) {
+        return '<span>' + esc(SHORT[c.h] || c.h) + '：<b>' + esc(fmtCell(c.vals[0], c.h)) + '</b></span>';
+      }).join('');
+      box.appendChild(note);
+    }
+    box.appendChild(wrap);
+
+    pick.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      if (b.classList.contains('sb-chip-reset')) {
+        visible = defaults.slice();
+        clearCols(heads);
+      } else {
+        var h = b.dataset.col, i = visible.indexOf(h);
+        if (i === -1) visible.push(h); else visible.splice(i, 1);
+        saveCols(heads, visible);
+      }
+      applyCols(table, info, visible);
+    });
+    applyCols(table, info, visible);
+  }
+
   function enhanceTables(root) {
     root.querySelectorAll('table').forEach(function (table) {
+      if (table.dataset.sbDone) return;
+      table.dataset.sbDone = '1';
       var parent = table.parentElement;
       var scrollable = parent && parent.tagName === 'DIV' && /overflow/.test(parent.getAttribute('style') || '');
+      var wrap = parent;
       if (!scrollable && !(parent && parent.classList.contains('sb-table-wrap'))) {
-        var wrap = document.createElement('div');
+        wrap = document.createElement('div');
         wrap.className = 'sb-table-wrap';
         parent.insertBefore(wrap, table);
         wrap.appendChild(table);
       }
 
-      var heads = table.querySelectorAll('thead th');
-      var rows = table.querySelectorAll('tbody tr');
-      var numCount = [], total = [];
+      var headEls = Array.prototype.slice.call(table.querySelectorAll('thead th'));
+      var heads = headEls.map(function (th) { return th.textContent.trim(); });
+      var rows = Array.prototype.slice.call(table.querySelectorAll('tbody tr'));
+      var compact = heads.length >= COMPACT_MIN_COLS;
+
+      var info = heads.map(function (h, i) {
+        return { h: h, i: i, th: headEls[i], cells: [headEls[i]], vals: [], empty: 0, num: 0, maxLen: 0, why: '' };
+      });
       rows.forEach(function (tr) {
         Array.prototype.forEach.call(tr.children, function (td, i) {
+          var c = info[i];
           var t = td.textContent.trim();
-          total[i] = (total[i] || 0) + (t ? 1 : 0);
-          if (t.length > 36) td.classList.add('sb-wrap');
-          var h = heads[i] ? heads[i].textContent : '';
+          if (c) {
+            c.cells.push(td);
+            c.vals.push(t);
+            if (EMPTY[t]) c.empty++;
+            if (t.length > c.maxLen) c.maxLen = t.length;
+          }
+          var h = c ? c.h : '';
+
+          if (compact && !td.children.length && c) {
+            var f = fmtCell(t, h);
+            if (f !== t) { td.title = t; td.textContent = f; t = f; }
+          }
+          if (t.length > 36 || (compact && t.length > 24)) td.classList.add('sb-wrap');
           if (/^(代號|代碼|股票代號|Ticker|ticker|Symbol)$/.test(h.trim()) || (i === 0 && /^\d{4,6}[A-Z]?$/.test(t) && /代/.test(h))) {
             td.classList.add('sb-code');
             return;
           }
           if (NUM_RE.test(t)) {
-            numCount[i] = (numCount[i] || 0) + 1;
+            if (c) c.num++;
             td.classList.add('sb-num');
             if (/^\+/.test(t)) td.classList.add('sb-up');
             else if (/^[\-−]/.test(t) && /[1-9]/.test(t)) td.classList.add('sb-down');
           }
         });
       });
-      heads.forEach(function (th, i) {
-        if (total[i] && numCount[i] / total[i] >= 0.6) th.classList.add('sb-num');
+      info.forEach(function (c) {
+        var filled = c.vals.length - c.empty;
+        if (filled && c.num / filled >= 0.6) c.th.classList.add('sb-num');
       });
+
+      if (!compact) return;
+      table.classList.add('sb-compact');
+
+      // 中文短欄名
+      info.forEach(function (c) {
+        var s = SHORT[c.h];
+        if (s && s !== c.h) c.th.innerHTML = '<abbr title="' + esc(c.h) + '">' + esc(s) + '</abbr>';
+      });
+
+      // 預設隱藏：幾乎全空、整欄相同、次要欄位（前兩欄永遠顯示）
+      info.forEach(function (c) {
+        if (c.i < 2 || !c.vals.length) return;
+        var uniq = c.vals.filter(function (v, k, a) { return a.indexOf(v) === k; });
+        if (c.empty / c.vals.length >= 0.7) c.why = '幾乎全空';
+        else if (uniq.length === 1 && c.vals.length > 2) c.why = '全部相同';
+        else if (MINOR.indexOf(c.h) !== -1) c.why = '次要欄位';
+      });
+
+      buildColumnPicker(table, wrap, info, heads);
     });
   }
 

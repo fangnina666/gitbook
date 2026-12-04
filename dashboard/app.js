@@ -276,20 +276,48 @@
     ], list.slice(0, 15), { empty: '目前沒有連買 3 天以上的股票' });
   }
 
+  // 各報告最新一期點名（picks_hist.json + picks_v2.json；還沒載入時先顯示 WaveScore）
+  function latestByReport() {
+    const out = {};
+    if (S.ph) {
+      const reps = S.ph.reports;
+      for (const [c, list] of Object.entries(S.ph.by_code)) {
+        for (const [ri, d, si, rk] of list) {
+          const rid = reps[ri][0];
+          const cur = out[rid] || (out[rid] = { d: '', rows: [] });
+          if (d > cur.d) { cur.d = d; cur.rows = []; }
+          if (d === cur.d) cur.rows.push({ c, sub: S.ph.subs[si] || '', rk });
+        }
+      }
+    } else {
+      const ds = Object.keys(S.wave.days).sort(), d = ds[ds.length - 1];
+      if (d) out.wave = { d, rows: S.wave.days[d].map((r) => ({ c: r[0], sub: r[3] || '', rk: r[1] })) };
+    }
+    if (S.v2 && Array.isArray(S.v2.today)) {
+      const mainH = String((S.v2.meta && S.v2.meta.main) || 20);
+      out.v2 = { d: (S.v2.meta && S.v2.meta.price_to) || '', rows: S.v2.today.map((t, i) => ({ c: t.c, sub: t.score && t.score[mainH] != null ? `分數 ${t.score[mainH]}` : '', rk: i + 1 })) };
+    }
+    for (const v of Object.values(out)) v.rows.sort((x, y) => (x.rk ?? 999) - (y.rk ?? 999));
+    return out;
+  }
   function renderWaveLatest() {
-    const keys = Object.keys(S.waveByIdx).map(Number).sort((a, b) => a - b);
-    const j = keys[keys.length - 1];
-    if (j === undefined) { $('waveTbl').innerHTML = '<div class="empty">沒有 WaveScore 資料</div>'; return; }
-    const ds = Object.keys(S.wave.days).sort(); $('waveDate').textContent = '資料日 ' + fmtD(ds[ds.length - 1]);
-    const rows = S.waveByIdx[j].slice(0, 15);
+    if (!S.ph) ensureStockExtras();
+    const L = latestByReport(), who = ov.latestWho || '';
+    const order = ['stealth', 'flows', 'broker', 'reco', 'wave', 'v2'].filter((r) => L[r]);
+    const ids = who ? order.filter((r) => r === who) : order;
+    const rows = [];
+    for (const rid of ids) for (const r of L[rid].rows.slice(0, who ? 30 : 5)) rows.push({ rid, d: L[rid].d, ...r });
+    $('waveDate').textContent = who
+      ? (L[who] ? `${LANE_SHORT[who]} · 資料日 ${fmtD(L[who].d)} · 共 ${L[who].rows.length} 檔` : '')
+      : `每份報告最新一期的前 5 名 · ${order.map((r) => `${LANE_SHORT[r]} ${fmtDs(L[r].d)}`).join('、')}`;
+    const j = S.lastPx;
     $('waveTbl').innerHTML = table([
-      { h: '#', v: (r) => r[1] },
-      { h: '股票', l: true, v: (r) => stkLink(r[0]) },
-      { h: 'WaveScore', v: (r) => fmt(r[2], 3) },
-      { h: '評級', l: true, v: (r) => r[3] ? `<span class="tag">${esc(r[3])}</span>` : '' },
-      { h: '連買', v: (r) => r[7] || '' },
-      { h: '趨勢', l: true, v: (r) => esc(r[8] || '') },
-    ], rows);
+      { h: '報告', l: true, v: (r) => `<span class="dot" style="background:var(--r-${r.rid})"></span>${esc(LANE_SHORT[r.rid])}` },
+      { h: '#', v: (r) => r.rk ?? '' },
+      { h: '股票', l: true, v: (r) => stkLink(r.c) },
+      { h: '分類', l: true, v: (r) => esc(r.sub) },
+      { h: '最新漲跌', v: (r) => S.st[r.c] ? pct(ret(S.st[r.c], j, 1)) : '—', cls: (r) => S.st[r.c] ? cls(ret(S.st[r.c], j, 1)) : '' },
+    ], rows, { empty: S.ph ? '沒有報告資料' : '載入報告資料中…' });
   }
 
   // ================================================================ 個股
@@ -307,6 +335,7 @@
       S.ph = ph || { reports: [], subs: [], by_code: {} };
       if (v2) S.v2 = v2;
       if (current === 'stock') renderStock();
+      if (current === 'overview') safe('waveTbl', renderWaveLatest);
     });
   }
   // 日期 → 交易日序號（非交易日對到之前最近的交易日）
@@ -1098,6 +1127,7 @@
     seg('rankWho', (d) => { ov.who = d.k; renderRank(); });
     seg('rankDays', (d) => { ov.days = +d.n; renderRank(); });
     seg('streakWho', (d) => { ov.streakWho = d.k; renderStreak(); });
+    seg('latestWho', (d) => { ov.latestWho = d.k; safe('waveTbl', renderWaveLatest); });
     seg('stRange', (d) => { stS.n = +d.n; renderStock(); });
 
     // 個股搜尋

@@ -574,7 +574,12 @@
   }
 
   // ================================================================ 報告回測與預測
-  const rp = { mk: 'tw', h: '5', curve: null, recentR: '', page: 0 };
+  const rp = { mk: 'tw', h: '20', curve: null, recentR: '', page: 0 };
+  const HS = ['1', '3', '5', '10', '20', '60'];
+  // 報告固定配色（依報告順序，不隨篩選改變）；淺色／深色各自一組
+  const RP_COL = { light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'], dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'] };
+  const rpColor = (i) => RP_COL[document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'][i % 6];
+  const rpModel = (m, h) => (m.models || {})[h];
   const VD = (v) => {
     if (!v) return '';
     const c = /顯著贏|略贏/.test(v) ? 'good' : /顯著輸|略輸/.test(v) ? 'bad' : 'meh';
@@ -599,7 +604,7 @@
       return;
     }
     $('rpAsof').textContent = `價格資料至 ${fmtD(m.price_to)}`;
-    renderRpKpis(m); renderRpTable(m); renderRpBar(m); renderRpCurve(m); renderRpToday(m); renderRpModel(m); renderRpRecent(m);
+    renderRpKpis(m); renderRpHoriz(m); renderRpTable(m); renderRpBar(m); renderRpCurve(m); renderRpToday(m); renderRpModel(m); renderRpRecent(m);
   }
 
   function renderRpKpis(m) {
@@ -608,22 +613,63 @@
     const n = all.reduce((t, x) => t + x.s.n, 0);
     const avgNet = all.reduce((t, x) => t + x.s.avg * x.s.n, 0) / Math.max(1, n);
     const beatTx = all.filter((x) => x.s.exc > 0).length;
-    const md = m.model;
+    const md = rpModel(m, h);
     const k = [
       { k: '回測樣本', v: fmt(n), s: `${m.reports.length} 份報告 · ${fmtD(m.price_from)} 起` },
       { k: `平均 ${h} 日淨報酬`, v: pct(avgNet), c: cls(avgNet), s: `已扣來回成本 ${(m.cost * 100).toFixed(2)}%` },
       { k: `贏${m.bench}的報告`, v: `${beatTx} / ${all.length}`, s: `以 ${h} 日平均超額計` },
-      { k: '選股力最好', v: best ? esc(best.r.name) : '—', s: best ? `比${rp.mk === 'tw' ? '全市場平均' : '大盤'} ${pct(best.s.sel)}（未扣成本）` : '' },
-      { k: '預測模型可信度', v: md ? (Math.abs(md.ic_t) >= 2 ? (md.ic > 0 ? '有一些' : '反向') : '很弱') : '—', s: md ? `樣本外 IC ${md.ic}（t=${md.ic_t}）` : '樣本不足' },
+      { k: '選股力最好', c: 'sm', v: best ? esc(best.r.name) : '—', s: best ? `比${rp.mk === 'tw' ? '全市場平均' : '大盤'} ${pct(best.s.sel)}（未扣成本）` : '' },
+      { k: `${h} 日預測可信度`, v: md ? (Math.abs(md.ic_t) >= 2 ? (md.ic > 0 ? '有一些' : '反向') : '很弱') : '—', s: md ? `樣本外 IC ${md.ic}（t=${md.ic_t}）` : '樣本不足' },
     ];
     $('rpKpis').innerHTML = k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c || ''}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
+  }
+
+  function renderRpHoriz(m) {
+    const tw = rp.mk === 'tw', b = base();
+    const rows = m.reports.map((r, i) => ({ r, i, bb: r.stats['全部'].best || {} }));
+    const st = (x, h) => x.r.stats['全部'][String(h)] || {};
+    const cols = [
+      { h: '報告', l: true, v: (x) => `<span class="dot" style="background:${rpColor(x.i)}"></span>${esc(x.r.name)}` },
+    ];
+    if (tw) cols.push({ h: '訊號最強', v: (x) => x.bb.h_sig ? `${x.bb.h_sig} 日 ${tval(x.bb.t_sig)}` : '—' });
+    cols.push(
+      { h: '扣成本最佳', v: (x) => `<b>${x.bb.h} 日</b> ${tval(x.bb.t)}` },
+      { h: '該天數淨報酬', v: (x) => pct(st(x, x.bb.h).avg), cls: (x) => cls(st(x, x.bb.h).avg) },
+      { h: '勝率', v: (x) => pct(st(x, x.bb.h).win, 0).replace('+', '') },
+      { h: `對${m.bench}`, v: (x) => pct(st(x, x.bb.h).exc), cls: (x) => cls(st(x, x.bb.h).exc) },
+      { h: '前半段挑 → 後半段', v: (x) => x.bb.h_first ? `${x.bb.h_first} 日 → ${pct(x.bb.oos)}` : '—', cls: (x) => cls(x.bb.oos) },
+      { h: '說明', l: true, cls: () => 'wrap', v: (x) => esc(x.bb.note || '') },
+    );
+    $('rpHoriz').innerHTML = table(cols, rows);
+    const line = (id, key, fmtY, extra, yFmt, scale) => {
+      const ser = rows.map((x) => ({
+        type: 'line', name: x.r.name, data: HS.map((h) => { const v = st(x, h)[key]; return isNum(v) ? v : null; }),
+        symbol: 'circle', symbolSize: 8, lineStyle: { width: 2, color: rpColor(x.i) }, itemStyle: { color: rpColor(x.i), borderColor: css('--sb-surface'), borderWidth: 2 },
+        markPoint: undefined,
+      }));
+      chart(id).setOption({
+        textStyle: b.textStyle, legend: { ...b.legend, type: 'scroll' },
+        tooltip: { ...b.tooltip, valueFormatter: fmtY },
+        grid: { left: 8, right: 12, top: 34, bottom: 8, containLabel: true },
+        xAxis: xCat(b, HS.map((h) => h + ' 日')),
+        yAxis: yVal(b, 0, { scale: !!scale, axisLabel: { color: b.text2, formatter: yFmt } }),
+        series: ser.concat(extra || []),
+      }, true);
+    };
+    const zero = { type: 'line', data: [], markLine: { symbol: 'none', silent: true, lineStyle: { color: b.text2, type: 'dashed' }, label: { show: false }, data: [{ yAxis: 0 }] } };
+    if (tw) { $('chRpHSel').parentElement.hidden = false; line('chRpHSel', 'ts', (v) => isNum(v) ? 't=' + v.toFixed(2) : '—', [zero], (v) => v.toFixed(1)); }
+    else $('chRpHSel').parentElement.hidden = true;
+    line('chRpHNet', 'win', (v) => isNum(v) ? (v * 100).toFixed(1) + '%' : '—', [], (v) => (v * 100).toFixed(0) + '%', true);
+    const hs = rows.filter((x) => x.bb.h_sig).map((x) => `${x.r.name} ${x.bb.h_sig} 日`).join('、');
+    $('rpHorizNote').textContent = (tw ? `不扣成本時，訊號最強的天數各不相同（${hs}），代表各報告發酵速度不同。` : '') +
+      `但每次進出要付 ${(m.cost * 100).toFixed(2)}% 成本，抱得短，成本就吃掉大部分優勢，所以扣成本後最好的天數都偏長。60 日只有約 4 段不重疊的期間，樣本太少，只顯示不參與挑選。左圖是選股力的 t 值（越高代表越不像運氣，最高點就是發酵最完整的天數）；右圖是扣成本後的勝率。滑鼠移過去可看每個點的數字。`;
   }
 
   function renderRpTable(m) {
     const h = rp.h, rows = [];
     for (const r of m.reports) for (const sub of r.subs) {
       const s = r.stats[sub][h]; if (!s) continue;
-      rows.push({ grp: sub === '全部', name: sub === '全部' ? r.name : sub, s, v: r.stats[sub].verdict, vs: r.stats[sub].verdict_sel, r });
+      rows.push({ grp: sub === '全部', name: sub === '全部' ? r.name : sub, s, v: s.vd, vs: s.vds, r });
     }
     const tw = rp.mk === 'tw';
     const cols = [
@@ -636,13 +682,13 @@
       { h: '贏大盤比例', v: (x) => pct(x.s.beat, 0).replace('+', '') },
     ];
     if (tw) cols.push({ h: '選股力', v: (x) => `${pct(x.s.sel)} ${tval(x.s.ts)}`, cls: (x) => cls(x.s.sel) });
-    cols.push({ h: '結論（5 日）', l: true, v: (x) => VD(x.v) + (tw ? ' ' + VD(x.vs) : '') });
+    cols.push({ h: `結論（${h} 日）`, l: true, v: (x) => VD(x.v) + (tw ? ' ' + VD(x.vs) : '') });
     $('rpTable').innerHTML = table(cols, rows);
     $('rpTable').querySelectorAll('tbody tr').forEach((tr, i) => rows[i].grp && tr.classList.add('grp'));
     $('rpTblNote').textContent = `${h} 個交易日 · 報告日之後第一個交易日收盤進場`;
     $('rpLegend').textContent = tw
-      ? `「對${m.bench}」= 扣成本後報酬 − 加權指數；「選股力」= 扣成本前報酬 − 全市場等權平均（隨便挑一檔的平均）。同期加權指數 ${pct(m.reports[0].curve?.bret)}，等權平均只有 ${pct(m.reports[0].curve?.ewret)}，所以多數報告輸大盤但贏一般個股。結論欄固定看 5 日。`
-      : `對大盤 = 扣成本後報酬 − ${m.bench}。結論欄固定看 5 日。`;
+      ? `「對${m.bench}」= 扣成本後報酬 − 加權指數；「選股力」= 扣成本前報酬 − 全市場等權平均（隨便挑一檔的平均）。同期加權指數 ${pct(m.reports[0].curve?.bret)}，等權平均只有 ${pct(m.reports[0].curve?.ewret)}，所以多數報告輸大盤但贏一般個股。`
+      : `對大盤 = 扣成本後報酬 − ${m.bench}。`;
   }
 
   function renderRpBar(m) {
@@ -680,41 +726,43 @@
       xAxis: xCat(b, c.dates.map(fmtD)), yAxis: yVal(b),
       series: ser.map((s) => ({ type: 'line', name: s.name, data: s.data, showSymbol: false, lineStyle: { width: s.width, type: s.dash || 'solid', color: s.color }, itemStyle: { color: s.color } })),
     }, true);
-    $('rpCurveNote').textContent = `起點 = 100，每天名單等權買進各持有 5 天、資金分 5 份輪流投入，扣成本。累積 ${pct(c.ret)}（${m.bench} ${pct(c.bret)}${c.ew ? `、等權平均 ${pct(c.ewret)}` : ''}），最大回撤 ${pct(c.mdd)}（大盤 ${pct(c.bmdd)}）。`;
+    $('rpCurveNote').textContent = `起點 = 100，每天名單等權買進、各持有 ${c.h || 5} 天（這份報告扣成本後的最佳天數），資金分 ${c.h || 5} 份輪流投入，扣成本。累積 ${pct(c.ret)}（${m.bench} ${pct(c.bret)}${c.ew ? `、等權平均 ${pct(c.ewret)}` : ''}），最大回撤 ${pct(c.mdd)}（大盤 ${pct(c.bmdd)}）。`;
   }
 
   function renderRpToday(m) {
-    const md = m.model, rows = m.today || [];
-    if (!md || !rows.length) { $('rpToday').innerHTML = '<div class="empty">樣本還不夠，無法打分</div>'; $('rpTodayNote').textContent = ''; $('rpTodayFoot').textContent = ''; return; }
-    const q = (x) => md.quint[x.qk - 1] || {};
+    const rows = m.today || [];
+    if (!m.models || !rows.length) { $('rpToday').innerHTML = '<div class="empty">樣本還不夠，無法打分</div>'; $('rpTodayNote').textContent = ''; $('rpTodayFoot').textContent = ''; return; }
+    const q = (x) => (rpModel(m, String(x.h)) || { quint: [] }).quint[x.qk - 1] || {};
     const ds = [...new Set(rows.flatMap((x) => x.reports.map((r) => r.d)))].sort();
     $('rpTodayNote').textContent = `報告日 ${ds.map(fmtDs).join('、')} · 共 ${rows.length} 檔`;
     const cols = [
       { h: '分數', l: true, v: (x) => `<span class="scorebar"><i style="width:${Math.max(2, x.score * 0.6)}px"></i><b>${x.score}</b></span>` },
       { h: '股票', l: true, v: (x) => stkCell(x.c, x.n) },
       { h: '被哪些報告點名', l: true, cls: () => 'wrap', v: (x) => x.reports.map((r) => `<span class="rtag" title="${fmtD(r.d)} 第 ${r.rk} 名">${esc(rpName(r.r))}・${esc(r.sub)}</span>`).join('') },
+      { h: '建議持有', v: (x) => `${x.h} 日`, cls: () => 'mono' },
       { h: '共識', v: (x) => x.cons },
       { h: '近 5 日漲幅', v: (x) => pct(x.mom5, 1), cls: (x) => cls(x.mom5) },
     ];
     if (rp.mk === 'tw') cols.push({ h: '近 5 日法人買超天數', v: (x) => isNum(x.inst5) ? x.inst5 : '—' });
     cols.push(
-      { h: '歷史同組：5 日淨報酬', v: (x) => pct(q(x).net), cls: (x) => cls(q(x).net) },
+      { h: '歷史同組：持有期淨報酬', v: (x) => pct(q(x).net), cls: (x) => cls(q(x).net) },
       { h: '勝率', v: (x) => pct(q(x).win, 0).replace('+', '') },
       { h: '贏大盤機率', v: (x) => pct(q(x).beat, 0).replace('+', '') },
     );
     $('rpToday').innerHTML = table(cols, rows);
-    const top = md.quint[4], bot = md.quint[0];
-    $('rpTodayFoot').innerHTML = `分數 = 在這一期名單裡的百分位（100 = 模型最看好）。「歷史同組」是過去樣本外分數落在同一個五分組（最高組 ${pct(top.net)}、最低組 ${pct(bot.net)}）的實際 5 日表現。兩組差距不大，請當作參考排序，<b>不是買賣訊號</b>。`;
+    $('rpTodayFoot').innerHTML = `「建議持有」= 點名這檔的報告裡，歷史上扣成本後最好的持有天數（被多份報告點名時取證據最強那份）；分數用同一個持有天數的模型算，是在這一期名單裡的百分位（100 = 最看好）。「歷史同組」是過去樣本外分數落在同一個五分組、持有同樣天數的實際表現。各組差距不大，請當作參考排序，<b>不是買賣訊號</b>。`;
   }
 
   function renderRpModel(m) {
-    const md = m.model, b = base();
+    const md = rpModel(m, rp.h), b = base();
+    $('rpModelH').textContent = `${rp.h} 日模型（上方切換持有天數）`;
     if (!md) { $('rpModelKpis').innerHTML = ''; $('rpModelNote').textContent = '樣本不足，尚未訓練模型。'; chart('chRpQuint').clear(); chart('chRpCoef').clear(); return; }
     const key = rp.mk === 'tw' ? 'sel' : 'bx';
     const k = [
       { k: '樣本外 IC', v: md.ic, s: `t=${md.ic_t} · 前半 ${md.ic_h1}／後半 ${md.ic_h2}` },
       { k: 'IC 為正的天數', v: pct(md.ic_pos, 0).replace('+', ''), s: `${md.days} 個進場日` },
-      { k: '最高組 − 平均', v: pct(md.quint[4][key] - md.base[key]), c: cls(md.quint[4][key] - md.base[key]), s: rp.mk === 'tw' ? '5 日選股超額' : '5 日對大盤' },
+      { k: '最高組 − 平均', v: pct(md.quint[4][key] - md.base[key]), c: cls(md.quint[4][key] - md.base[key]), s: rp.mk === 'tw' ? `${rp.h} 日選股超額` : `${rp.h} 日對大盤` },
+      { k: '各天數 IC', v: '', s: HS.filter((x) => rpModel(m, x)).map((x) => `${x}日 ${rpModel(m, x).ic}`).join(' · ') },
     ];
     $('rpModelKpis').innerHTML = k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c || ''}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
     chart('chRpQuint').setOption({
@@ -725,7 +773,7 @@
       series: [{ type: 'bar', barMaxWidth: 36, data: md.quint.map((x) => ({ value: x[key], itemStyle: { color: x[key] >= 0 ? css('--sb-up') : css('--sb-down'), borderRadius: x[key] >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4] } })), label: { show: true, position: 'top', color: b.text, formatter: (p) => pct(p.value) } }],
     }, true);
     const strong = Math.abs(md.ic_t) >= 2;
-    $('rpModelNote').textContent = `每天依模型分數把名單分 5 組，看之後 5 日的實際${rp.mk === 'tw' ? '選股超額（未扣成本、對等權平均）' : '對大盤超額（扣成本）'}。從 ${fmtD(md.from)} 起、共 ${fmt(md.n)} 筆，全部是訓練時沒看過的資料。` +
+    $('rpModelNote').textContent = `每天依模型分數把名單分 5 組，看之後 ${rp.h} 日的實際${rp.mk === 'tw' ? '選股超額（未扣成本、對等權平均）' : '對大盤超額（扣成本）'}。從 ${fmtD(md.from)} 起、共 ${fmt(md.n)} 筆，全部是訓練時沒看過的資料。` +
       (strong ? '' : ' IC 的 t 值未達 2，代表模型排序能力很弱，最高組勝過平均的差距可能只是運氣。');
     const ce = Object.entries(md.coef).filter(([k2]) => k2 !== '截距').map(([k2, v]) => { const [r, sub] = k2.split(':'); return { n: sub ? `${rpName(r)}・${sub}` : k2, v }; }).sort((a, c) => a.v - c.v);
     chart('chRpCoef').setOption({

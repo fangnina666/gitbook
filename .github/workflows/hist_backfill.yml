@@ -45,10 +45,29 @@ jobs:
       - name: Install
         run: pip install -q numpy pandas pyarrow yfinance requests lxml
 
-      - name: Fetch
+      - name: Fetch prices and revenue
         run: |
           python dashboard/build/fetch_history.py --extra _src/stock_legal_info/data/extra \
-            --sli _src/stock_legal_info --start 2019-01-01 --budget-min 320
+            --sli _src/stock_legal_info --start 2019-01-01 --skip flows
+
+      - name: Commit prices and revenue
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/raw/hist
+          if git diff --staged --quiet; then echo "No changes"; exit 0; fi
+          git commit -q -m "chore(hist): 補抓長期歷史資料 $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1
+
+      - name: Fetch institutional flows
+        run: |
+          python dashboard/build/fetch_history.py --extra _src/stock_legal_info/data/extra \
+            --start 2019-01-01 --skip prices,revenue --budget-min 300
 
       - name: Commit and push
         if: always()

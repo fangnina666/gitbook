@@ -1,0 +1,74 @@
+name: 權值股增強
+
+# 跟其他回測分開：每天補新股價（市值前 400 大）、法人、月營收，重算 dashboard/data/enhanced.json。
+# 股價每次重新下載、不提交（避免 repo 一直變大）；法人與營收只提交新增的部分。
+on:
+  schedule:
+    - cron: '30 23 * * *'     # 台灣 07:30（補充資料與法人資料更新之後）
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'dashboard/build/build_enhanced.py'
+      - 'dashboard/build/fetch_history.py'
+      - '.github/workflows/enhanced.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: enhanced
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+
+      - name: Checkout stock_legal_info（市值、產業、月營收爬蟲）
+        uses: actions/checkout@v4
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/daily/price/
+            /data/extra/industry.parquet
+            /extra_data_pipeline.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas pyarrow scipy lightgbm yfinance requests lxml
+
+      - name: Update history
+        run: |
+          python dashboard/build/fetch_history.py --extra _src/stock_legal_info/data/extra \
+            --sli _src/stock_legal_info --start 2019-01-01 --budget-min 25
+
+      - name: Build enhanced.json
+        run: python dashboard/build/build_enhanced.py --extra _src/stock_legal_info/data/extra
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/enhanced.json dashboard/data/raw/hist/flows dashboard/data/raw/hist/revenue.csv.gz
+          if git diff --staged --quiet; then echo "No changes"; exit 0; fi
+          git commit -q -m "chore(dashboard): update enhanced $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git stash -q --include-untracked || true
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

@@ -197,8 +197,9 @@ def fetch_revenue(sli_root: Path, start):
     while (y, m) < (now.year, now.month):
         ym_list.append(f"{y}{m:02d}")
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    recent = set(ym_list[-2:])          # 最近兩個月每次都重抓（公布期間資料會陸續補齊）
     for ym in ym_list:
-        if ym in have:
+        if ym in have and ym not in recent:
             continue
         try:
             df = X._fetch_revenue_mops(ym)

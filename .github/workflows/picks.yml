@@ -11,6 +11,8 @@ on:
       - 'dashboard/data/market.json'
       - 'dashboard/build/build_picks.py'
       - 'dashboard/build/report_parsers.py'
+      - 'dashboard/build/build_industry.py'
+      - 'dashboard/build/industry_chains.py'
       - '.github/workflows/picks.yml'
   schedule:
     - cron: '50 22 * * *'     # 台灣 06:50 備援（美股收盤後、早上報告上線前）
@@ -42,11 +44,14 @@ jobs:
       - name: Build picks.json
         run: python dashboard/build/build_picks.py --fetch-us
 
+      - name: Build industry.json（產業鏈頁面；補抓產業鏈用到的美股）
+        run: python dashboard/build/build_industry.py --fetch-us || echo "::warning::industry.json 產生失敗"
+
       - name: Commit and push
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add dashboard/data/picks.json dashboard/data/picks_hist.json dashboard/data/raw/us
+          git add dashboard/data/picks.json dashboard/data/picks_hist.json dashboard/data/raw/us dashboard/data/industry.json
           if git diff --staged --quiet; then
             echo "No changes"; exit 0
           fi

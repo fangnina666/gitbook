@@ -1,0 +1,66 @@
+name: 補抓長期歷史資料（新算法回測用）
+
+# 只寫 dashboard/data/raw/hist/，不影響網站其他資料。法人資料逐日抓，一次跑不完就再執行一次，會接著抓。
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/project-thread-hf1f2u']
+    paths:
+      - 'dashboard/build/fetch_history.py'
+      - '.github/workflows/hist_backfill.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hist-backfill
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+
+      - name: Checkout stock_legal_info（市值名單、月營收爬蟲）
+        uses: actions/checkout@v4
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/daily/price/
+            /extra_data_pipeline.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas pyarrow yfinance requests lxml
+
+      - name: Fetch
+        run: |
+          python dashboard/build/fetch_history.py --extra _src/stock_legal_info/data/extra \
+            --sli _src/stock_legal_info --start 2019-01-01 --budget-min 320
+
+      - name: Commit and push
+        if: always()
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/raw/hist
+          if git diff --staged --quiet; then echo "No changes"; exit 0; fi
+          git commit -q -m "chore(hist): 補抓長期歷史資料 $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

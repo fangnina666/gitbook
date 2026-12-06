@@ -47,6 +47,8 @@ jobs:
 
       - name: Fetch prices and revenue
         run: |
+          # 股價與營收已經有了就不重抓（要重抓請刪掉 closes.csv.gz）
+          if [ -f dashboard/data/raw/hist/closes.csv.gz ]; then echo "已有股價，略過"; exit 0; fi
           python dashboard/build/fetch_history.py --extra _src/stock_legal_info/data/extra \
             --sli _src/stock_legal_info --start 2019-01-01 --skip flows
 
@@ -58,7 +60,7 @@ jobs:
           if git diff --staged --quiet; then echo "No changes"; exit 0; fi
           git commit -q -m "chore(hist): 補抓長期歷史資料 $(date -u +'%Y-%m-%d %H:%M') UTC"
           for i in 1 2 3 4; do
-            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git pull --rebase -X theirs -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
             git rebase --abort 2>/dev/null || true
             sleep $((i * 10))
           done
@@ -78,7 +80,7 @@ jobs:
           if git diff --staged --quiet; then echo "No changes"; exit 0; fi
           git commit -q -m "chore(hist): 補抓長期歷史資料 $(date -u +'%Y-%m-%d %H:%M') UTC"
           for i in 1 2 3 4; do
-            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git pull --rebase -X theirs -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
             git rebase --abort 2>/dev/null || true
             sleep $((i * 10))
           done

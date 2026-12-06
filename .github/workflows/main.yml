@@ -1,8 +1,13 @@
 name: Sync Files from Another Repo
 on:
+  # 主要由「每日報告調度」在新報告出現時直接觸發；每小時排程只是備援（實際常被 GitHub 延遲）
   schedule:
     - cron: '50 * * * *'  # 每小時第 50 分執行
   workflow_dispatch:  # 也可以手動觸發
+
+concurrency:
+  group: gitbook-sync
+  cancel-in-progress: false
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -46,5 +51,11 @@ jobs:
             echo "No changes to commit"
           else
             git commit -m "chore: sync report MD files from stock_legal_info & stock_wave_score at $(date -u +'%Y-%m-%d %H:%M:%S') UTC"
-            git push
+            # 儀表板 workflow 也會 push 到 main，被搶先就 rebase 後重試
+            for i in 1 2 3 4; do
+              git pull --rebase -q origin main && git push origin HEAD:main && exit 0
+              git rebase --abort 2>/dev/null || true
+              echo "push failed (attempt $i), retrying..."; sleep $((i * 10))
+            done
+            exit 1
           fi

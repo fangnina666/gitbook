@@ -100,7 +100,10 @@
           <div id="streakTbl" class="tbl-wrap"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>WaveScore 最新入選</h2><span id="waveDate" class="muted small"></span></div>
+          <div class="card-head"><h2>各報告最新點名</h2>
+            <div class="seg small" id="latestWho"><button data-k="" class="on">全部</button><button data-k="stealth"><span class="dot" style="background:var(--r-stealth)"></span>偷偷買</button><button data-k="flows"><span class="dot" style="background:var(--r-flows)"></span>T86</button><button data-k="broker"><span class="dot" style="background:var(--r-broker)"></span>券商</button><button data-k="reco"><span class="dot" style="background:var(--r-reco)"></span>綜合</button><button data-k="wave"><span class="dot" style="background:var(--r-wave)"></span>Wave</button><button data-k="v2"><span class="dot" style="background:var(--r-v2)"></span>v2</button></div>
+          </div>
+          <p id="waveDate" class="muted small" style="margin:-4px 0 8px"></p>
           <div id="waveTbl" class="tbl-wrap"></div>
         </div>
       </div>
@@ -124,11 +127,11 @@
           </div>
         </div>
         <div id="chStock" class="chart xtall"></div>
-        <p class="muted small">▲ 標記為入選 WaveScore 前 30 名的日子；買賣超單位：張。</p>
+        <p class="muted small">● 每份報告一個顏色：股價線下方的圓點與第二列時間軸都代表那份報告點名的日子，點圖例可以單獨開關；買賣超單位：張。</p>
       </div>
       <div class="grid2">
         <div class="card">
-          <div class="card-head"><h2>WaveScore 入選紀錄</h2></div>
+          <div class="card-head"><h2>各報告點名紀錄</h2></div>
           <div id="stWave" class="tbl-wrap"></div>
         </div>
         <div class="card">
@@ -146,15 +149,19 @@
           <div class="field">
             <label>訊號</label>
             <select name="sig">
-              <option value="wave">WaveScore 入選</option>
+              <option value="report" selected>報告點名</option>
+              <option value="wave">WaveScore 入選（可篩分數）</option>
               <option value="streak">法人連續買超</option>
               <option value="rank">法人買超金額排行</option>
               <option value="flip">法人由賣轉買</option>
             </select>
           </div>
-          <div class="field sig-wave"><label>前 N 名</label><input name="topN" type="number" min="1" max="30" value="10" /></div>
-          <div class="field sig-wave"><label>評級</label><select name="grade"><option value="">全部</option></select></div>
-          <div class="field sig-wave"><label>最低 WaveScore</label><input name="minScore" type="number" step="0.01" value="0" /></div>
+          <div class="field sig-report"><label>報告</label><select name="rep"><option value="">全部報告（分開比較）</option></select></div>
+          <div class="field sig-report"><label>分類</label><select name="rsub"><option value="">全部</option></select></div>
+          <div class="field sig-report"><label>每期前 N 名</label><input name="rTopN" type="number" min="1" max="100" value="10" /></div>
+          <div class="field sig-wave" hidden><label>前 N 名</label><input name="topN" type="number" min="1" max="30" value="10" /></div>
+          <div class="field sig-wave" hidden><label>評級</label><select name="grade"><option value="">全部</option></select></div>
+          <div class="field sig-wave" hidden><label>最低 WaveScore</label><input name="minScore" type="number" step="0.01" value="0" /></div>
           <div class="field sig-streak sig-rank sig-flip" hidden><label>法人</label>
             <select name="who"><option value="i">投信</option><option value="f">外資</option><option value="t">三大合計</option><option value="fi">外資＋投信同步</option></select></div>
           <div class="field sig-streak" hidden><label>連買 ≥ 天</label><input name="streakK" type="number" min="1" max="30" value="3" /></div>
@@ -175,6 +182,10 @@
       </div>
       <div id="btOut" hidden>
         <div class="kpis" id="btKpis"></div>
+        <div class="card" id="btCmpCard" hidden>
+          <div class="card-head"><h2>各報告比較</h2><span class="muted small">同樣的持有天數與成本，各報告分開計算</span></div>
+          <div id="btCmp" class="tbl-wrap"></div>
+        </div>
         <div class="card">
           <div class="card-head"><h2>權益曲線</h2><span class="muted small">每筆等權重，起點 = 100，含交易成本</span></div>
           <div id="chEquity" class="chart"></div>

@@ -1181,10 +1181,292 @@
 
   // ================================================================ 路由與事件
   let current = null;
+  // ================================================================ 產業鏈（台美股）
+  const ind = { n: 20, chain: null, sel: null, sortK: null, sortDir: -1 };
+  const SEG_CLS = ['s-up', 's-mid', 's-down'];
+  const mkTag = (m) => `<span class="mk ${m}">${m === 'tw' ? '台' : '美'}</span>`;
+  const fmtPx = (x) => isNum(x) ? x.toLocaleString('en-US', { minimumFractionDigits: x >= 1000 ? 0 : 2, maximumFractionDigits: x >= 1000 ? 0 : 2 }) : '—';
+
+  function inLast(px) { let j = px.length - 1; while (j >= 0 && !(px[j] > 0)) j--; return j; }
+  // 最近一個有價格的日子，往前 n 個交易日的漲跌
+  function inRet(c, n) {
+    const o = S.ind.stocks[c]; if (!o || !o.px.length) return NaN;
+    const px = o.px, j = inLast(px); if (j < 0) return NaN;
+    let k = j - n; while (k >= 0 && !(px[k] > 0)) k--;
+    return k >= 0 && j - k <= n + 5 ? px[j] / px[k] - 1 : NaN;
+  }
+  function inOffHigh(c) {
+    const o = S.ind.stocks[c]; if (!o || !o.px.length) return NaN;
+    const j = inLast(o.px); const hi = Math.max(...o.px.filter((x) => x > 0));
+    return j >= 0 && hi > 0 ? o.px[j] / hi - 1 : NaN;
+  }
+  function chainCodes(ch) {
+    const seen = new Map();
+    ch.segs.forEach((sg, si) => sg.nodes.forEach((nd) => nd.items.forEach((it) => {
+      if (!seen.has(it.c)) seen.set(it.c, { c: it.c, si, seg: sg.name, node: nd.name, note: it.note || '' });
+    })));
+    return [...seen.values()];
+  }
+  function basketRet(codes, m, n) {
+    const r = codes.filter((c) => S.ind.stocks[c]?.m === m).map((c) => inRet(c, n)).filter(isNum);
+    return { v: r.length ? mean(r) : NaN, k: r.length };
+  }
+  // 等權指數：每天把鏈內個股的日報酬平均後累乘
+  function basketIndex(codes, m) {
+    const D = S.ind[m], T = D.dates.length, list = codes.map((c) => S.ind.stocks[c]).filter((o) => o && o.m === m && o.px.length);
+    if (!list.length) return null;
+    const out = new Array(T).fill(null); let lv = 100, started = false;
+    for (let t = 1; t < T; t++) {
+      const rs = []; for (const o of list) { const a = o.px[t - 1], b = o.px[t]; if (a > 0 && b > 0) rs.push(b / a - 1); }
+      if (rs.length) { if (!started) { out[t - 1] = 100; started = true; } lv *= 1 + mean(rs); out[t] = lv; }
+    }
+    return out;
+  }
+  function inTwFlows(c) {
+    const o = S.st && S.st[c]; if (!o) return null;
+    let j = S.N - 1; while (j > 0 && !isNum(o.f[j])) j--;
+    if (!isNum(o.f[j])) return null;
+    return { f5: win(o.f, j, 5), f20: win(o.f, j, 20), i5: win(o.i, j, 5), i20: win(o.i, j, 20), d: S.dates[j] };
+  }
+
+  async function renderIndustry() {
+    if (!S.ind) {
+      try { S.ind = await getJSON('industry.json'); }
+      catch (e) { $('inBody').hidden = true; $('inPending').hidden = false; $('inPending').innerHTML = '<div class="empty">產業鏈資料還沒產生（industry.json）。排程跑過一次後就會出現。</div>'; return; }
+      const all = Object.entries(S.ind.stocks).sort((a, b) => (a[1].m === b[1].m ? a[0].localeCompare(b[0]) : a[1].m === 'tw' ? -1 : 1));
+      $('inList').innerHTML = all.map(([c, o]) => `<option value="${esc(c)}">${esc(o.n)}（${o.m === 'tw' ? '台股' : '美股'}）</option>`).join('');
+    }
+    const D = S.ind;
+    const [, chId, code] = location.hash.replace(/^#/, '').split('/');
+    if (chId && D.chains.some((c) => c.id === chId)) ind.chain = chId;
+    if (!ind.chain) ind.chain = D.chains[0].id;
+    if (code && D.stocks[decodeURIComponent(code)]) ind.sel = decodeURIComponent(code);
+    const tw = D.tw.dates, us = D.us.dates;
+    $('inAsof').textContent = `台股至 ${fmtD(tw[tw.length - 1])}・美股至 ${us.length ? fmtD(us[us.length - 1]) : '—'}`;
+    renderInChains(); renderInChain();
+  }
+
+  function inSetHash() {
+    const h = `#industry/${ind.chain}` + (ind.sel ? `/${encodeURIComponent(ind.sel)}` : '');
+    if (location.hash !== h) history.replaceState(null, '', h);
+  }
+
+  function renderInChains() {
+    $('inChains').innerHTML = S.ind.chains.map((ch) => {
+      const cs = chainCodes(ch).map((x) => x.c), t = basketRet(cs, 'tw', ind.n), u = basketRet(cs, 'us', ind.n);
+      const ntw = cs.filter((c) => S.ind.stocks[c]?.m === 'tw').length;
+      return `<button class="in-chain ${ch.id === ind.chain ? 'on' : ''}" data-id="${ch.id}">
+        <div class="nm"><span class="ic">${ch.icon}</span>${esc(ch.name)}</div>
+        <div class="rt"><span>${mkTag('tw')}<b class="${cls(t.v)}">${pct(t.v, 1)}</b></span><span>${mkTag('us')}<b class="${cls(u.v)}">${pct(u.v, 1)}</b></span></div>
+        <div class="muted small">台股 ${ntw} 檔・美股 ${cs.length - ntw} 檔</div>
+      </button>`;
+    }).join('');
+  }
+
+  function chip(it, si) {
+    const o = S.ind.stocks[it.c]; if (!o) return '';
+    const r = inRet(it.c, ind.n);
+    return `<button class="chip ${it.c === ind.sel ? 'on' : ''}" data-c="${esc(it.c)}" title="${esc(o.n)}${it.note ? '：' + esc(it.note) : ''}">
+      ${mkTag(o.m)}<span class="cd">${esc(it.c)}</span><span class="nm">${esc(o.n.replace(/ [A-Za-z].*$/, ''))}</span><span class="r ${cls(r)}">${o.px.length ? pct(r, 1) : '—'}</span>
+      ${it.note ? `<span class="nt">${esc(it.note)}</span>` : ''}</button>`;
+  }
+
+  function renderInChain() {
+    const ch = S.ind.chains.find((c) => c.id === ind.chain);
+    const codes = chainCodes(ch);
+    if (!ind.sel || !codes.some((x) => x.c === ind.sel)) ind.sel = codes[0].c;
+    $('inTitle').innerHTML = `${ch.icon} ${esc(ch.name)}`;
+    $('inDesc').textContent = ch.desc;
+    // 個股多的環節給比較寬的欄位，並在桌機上分兩欄排
+    const nItems = ch.segs.map((sg) => sg.nodes.reduce((a, nd) => a + nd.items.length, 0));
+    const multi = ch.segs.map((sg, si) => sg.nodes.length > 3 && nItems[si] > 12);
+    $('inFlow').style.setProperty('--in-cols', ch.segs.map((sg, si) => `minmax(0, ${multi[si] ? 1.8 : 1}fr)`).join(' 26px '));
+    $('inFlow').innerHTML = ch.segs.map((sg, si) => `
+      ${si ? '<div class="in-arrow" aria-hidden="true"></div>' : ''}
+      <div class="in-seg ${SEG_CLS[si] || ''}">
+        <div class="in-seg-h"><b>${esc(sg.name)}</b><span>${esc(sg.sub)}</span></div>
+        <div class="in-nodes ${multi[si] ? 'multi' : ''}">
+        ${sg.nodes.map((nd) => `<div class="in-node"><div class="in-node-h">${esc(nd.name)}</div><div class="chips">${nd.items.map((it) => chip(it, si)).join('')}</div></div>`).join('')}
+        </div>
+      </div>`).join('');
+    safe('inStock', renderInStock);
+    safe('chInChain', () => renderInChart(ch, codes));
+    safe('inTable', () => renderInTable(ch, codes));
+    inSetHash();
+  }
+
+  function inSelect(c) {
+    ind.sel = c;
+    document.querySelectorAll('#inFlow .chip').forEach((b) => b.classList.toggle('on', b.dataset.c === c));
+    safe('inStock', renderInStock);
+    inSetHash();
+    if (window.innerWidth <= 860) $('inStockCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function renderInStock() {
+    const c = ind.sel, o = S.ind.stocks[c], D = S.ind;
+    if (!o) { $('inStock').innerHTML = '<div class="empty">點上方個股看介紹</div>'; return; }
+    // 出現在哪些產業鏈
+    const where = [];
+    D.chains.forEach((ch) => ch.segs.forEach((sg) => sg.nodes.forEach((nd) => nd.items.forEach((it) => {
+      if (it.c === c) where.push({ ch, sg, nd, note: it.note });
+    }))));
+    // 同一個次產業裡的另一市場個股（台美對照）
+    const peers = new Map();
+    where.filter((w) => w.ch.id === ind.chain).forEach((w) => w.nd.items.forEach((it) => {
+      const p = D.stocks[it.c]; if (p && p.m !== o.m && !peers.has(it.c)) peers.set(it.c, it);
+    }));
+    const k = (lab, v, cl = '') => `<div class="kpi"><div class="k">${lab}</div><div class="v sm ${cl}">${v}</div></div>`;
+    const j = o.px.length ? inLast(o.px) : -1;
+    const r1 = inRet(c, 1), r5 = inRet(c, 5), r20 = inRet(c, 20), r60 = inRet(c, 60), oh = inOffHigh(c);
+    let flows = '';
+    if (o.m === 'tw') {
+      const f = inTwFlows(c);
+      if (f) flows = `<div class="in-flows small"><b>三大法人</b>（張，至 ${fmtDs(f.d)}）
+        外資 5 日 <span class="${cls(f.f5)}">${sgn(f.f5)}</span>・20 日 <span class="${cls(f.f20)}">${sgn(f.f20)}</span>　
+        投信 5 日 <span class="${cls(f.i5)}">${sgn(f.i5)}</span>・20 日 <span class="${cls(f.i20)}">${sgn(f.i20)}</span></div>`;
+    }
+    if (charts.chInStock) { charts.chInStock.dispose(); delete charts.chInStock; }  // 容器會重建，舊實例要丟掉
+    const link = o.m === 'tw'
+      ? `<a class="btn small" href="#stock/${c}">個股分析 →</a>`
+      : `<a class="btn small" href="https://finance.yahoo.com/quote/${encodeURIComponent(c.replace('.', '-'))}" target="_blank" rel="noopener">Yahoo Finance ↗</a>`;
+    $('inStock').innerHTML = `
+      <div class="card-head in-stock-h">
+        <h2>${mkTag(o.m)} <span class="mono">${esc(c)}</span> ${esc(o.n)}</h2>${link}
+      </div>
+      <div class="muted small">${o.m === 'tw' ? esc([o.mk, o.ind].filter(Boolean).join('・')) : '美股'}</div>
+      <p class="in-intro">${esc(o.d)}</p>
+      <div class="kpis tight in-kpis">
+        ${k('收盤', j >= 0 ? fmtPx(o.px[j]) : '—')}${k('1 日', pct(r1), cls(r1))}${k('5 日', pct(r5), cls(r5))}${k('20 日', pct(r20), cls(r20))}${k('60 日', pct(r60), cls(r60))}${k('距一年高點', pct(oh, 1), cls(oh))}
+      </div>
+      ${flows}
+      ${o.px.length ? '<div id="chInStock" class="chart in-mini"></div>' : '<div class="empty small">還沒有這檔的收盤價（下次排程會補抓）</div>'}
+      <div class="in-where small"><b>在產業鏈中的位置</b>
+        ${where.map((w) => `<a href="#" class="in-go ${w.ch.id === ind.chain ? 'cur' : ''}" data-id="${w.ch.id}">${w.ch.icon} ${esc(w.ch.name)} › ${esc(w.sg.name)} › ${esc(w.nd.name)}${w.note ? `（${esc(w.note)}）` : ''}</a>`).join('')}
+      </div>
+      ${peers.size ? `<div class="in-where small"><b>同環節的${o.m === 'tw' ? '美股' : '台股'}</b><div class="chips">${[...peers.values()].map((it) => chip(it)).join('')}</div></div>` : ''}`;
+    if (o.px.length) safe('chInStock', () => renderInMini(o));
+  }
+
+  function renderInMini(o) {
+    const D = S.ind[o.m], b = base(), N = 120;
+    const s0 = Math.max(0, D.dates.length - N), dates = D.dates.slice(s0).map(fmtDs), px = o.px.slice(s0).map((x) => x || null);
+    const p0 = px.find((x) => x), b0 = D.bench.slice(s0).find((x) => x);
+    const bench = D.bench.slice(s0).map((x) => (x && p0 && b0 ? +(x / b0 * p0).toPrecision(5) : null));
+    const ch = chart('chInStock');
+    ch.setOption({
+      textStyle: b.textStyle, animation: false,
+      tooltip: Object.assign({}, b.tooltip, { valueFormatter: (v) => fmtPx(v) }),
+      legend: Object.assign({}, b.legend, { data: ['收盤價', `${D.bench_name}（同起點）`] }),
+      grid: { left: 8, right: 12, top: 30, bottom: 4, containLabel: true },
+      xAxis: xCat(b, dates), yAxis: yVal(b),
+      series: [
+        { name: '收盤價', type: 'line', data: px, showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: css('--sb-accent') }, itemStyle: { color: css('--sb-accent') },
+          areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: css('--sb-accent') + '33' }, { offset: 1, color: css('--sb-accent') + '00' }]) } },
+        { name: `${D.bench_name}（同起點）`, type: 'line', data: bench, showSymbol: false, connectNulls: true, lineStyle: { width: 1.2, type: 'dashed', color: css('--s-bench') }, itemStyle: { color: css('--s-bench') } },
+      ],
+    }, true);
+  }
+
+  function renderInChart(ch, codes) {
+    const D = S.ind, b = base(), cs = codes.map((x) => x.c);
+    const toPts = (dates, arr) => dates.map((d, k) => [`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`, arr[k] == null ? null : +arr[k].toFixed(2)]);
+    const norm = (arr) => { const a0 = arr.find((x) => x > 0); return arr.map((x) => (x > 0 && a0 ? x / a0 * 100 : null)); };
+    const twI = basketIndex(cs, 'tw'), usI = basketIndex(cs, 'us');
+    const cTw = css('--sb-up'), cUs = css('--sb-accent');
+    // 大盤用同色系但淡一點，圖例才分得出來
+    const mix = (hex) => { const h = hex.replace('#', ''); if (h.length !== 6) return hex; const bg = css('--sb-surface').replace('#', ''); const ch = (s, i) => parseInt(s.slice(i, i + 2), 16); return '#' + [0, 2, 4].map((i) => Math.round(ch(h, i) * 0.5 + (bg.length === 6 ? ch(bg, i) : 255) * 0.5).toString(16).padStart(2, '0')).join(''); };
+    const series = [];
+    if (twI) series.push({ name: `台股 ${ch.name}`, data: toPts(D.tw.dates, twI), color: cTw, w: 2.2 });
+    if (usI) series.push({ name: `美股 ${ch.name}`, data: toPts(D.us.dates, usI), color: cUs, w: 2.2 });
+    series.push({ name: D.tw.bench_name, data: toPts(D.tw.dates, norm(D.tw.bench)), color: mix(cTw), w: 1.2, dash: true });
+    if (D.us.dates.length) series.push({ name: 'S&P 500', data: toPts(D.us.dates, norm(D.us.bench)), color: mix(cUs), w: 1.2, dash: true });
+    const c = chart('chInChain');
+    c.setOption({
+      textStyle: b.textStyle, animation: false,
+      tooltip: Object.assign({}, b.tooltip, { valueFormatter: (v) => (v == null ? '—' : v.toFixed(1)) }),
+      legend: Object.assign({}, b.legend, { type: 'scroll' }),
+      grid: { left: 8, right: 14, top: 34, bottom: 8, containLabel: true },
+      xAxis: { type: 'time', axisLine: b.axisLine, axisLabel: { color: b.text2, hideOverlap: true, formatter: '{MM}/{dd}' }, splitLine: { show: false } },
+      yAxis: yVal(b),
+      series: series.map((s) => ({ name: s.name, type: 'line', data: s.data, showSymbol: false, connectNulls: true, color: s.color, lineStyle: { width: s.w, type: s.dash ? 'dashed' : 'solid' } })),
+    }, true);
+    const last = (a) => { if (!a) return NaN; for (let k = a.length - 1; k >= 0; k--) if (a[k] != null) return a[k] / 100 - 1; return NaN; };
+    $('inChainNote').innerHTML = `近一年：台股鏈 <b class="${cls(last(twI))}">${pct(last(twI), 1)}</b>、美股鏈 <b class="${cls(last(usI))}">${pct(last(usI), 1)}</b>（虛線為${esc(D.tw.bench_name)}與 S&amp;P 500）`;
+  }
+
+  function renderInTable(ch, codes) {
+    const D = S.ind;
+    const rows = codes.map((x) => {
+      const o = D.stocks[x.c], j = o.px.length ? inLast(o.px) : -1;
+      return Object.assign({}, x, { o, px: j >= 0 ? o.px[j] : NaN, r5: inRet(x.c, 5), r20: inRet(x.c, 20), r60: inRet(x.c, 60), oh: inOffHigh(x.c) });
+    });
+    const cols = [
+      { h: '環節', l: 1, v: (r) => `<span class="in-sg ${SEG_CLS[r.si]}">${esc(r.seg)}</span> ${esc(r.node)}`, s: (r) => r.si * 100 },
+      { h: '個股', l: 1, v: (r) => `${mkTag(r.o.m)} <a href="#" class="in-pick stk" data-c="${esc(r.c)}">${esc(r.c)} ${esc(r.o.n)}</a>`, s: (r) => r.c },
+      { h: '收盤', v: (r) => fmtPx(r.px), s: (r) => r.px },
+      { h: '5 日', v: (r) => pct(r.r5, 1), cls: (r) => cls(r.r5), s: (r) => r.r5 },
+      { h: '20 日', v: (r) => pct(r.r20, 1), cls: (r) => cls(r.r20), s: (r) => r.r20 },
+      { h: '60 日', v: (r) => pct(r.r60, 1), cls: (r) => cls(r.r60), s: (r) => r.r60 },
+      { h: '距一年高點', v: (r) => pct(r.oh, 1), cls: (r) => cls(r.oh), s: (r) => r.oh },
+      { h: '介紹', l: 1, v: (r) => esc(r.note ? `【${r.note}】${r.o.d}` : r.o.d), cls: () => 'wrap in-d' },
+    ];
+    if (ind.sortK != null && cols[ind.sortK]?.s) {
+      const f = cols[ind.sortK].s, d = ind.sortDir;
+      rows.sort((a, b) => { const x = f(a), y = f(b); const nx = typeof x === 'number' && !isNum(x), ny = typeof y === 'number' && !isNum(y); if (nx || ny) return nx - ny; return (x > y ? 1 : x < y ? -1 : 0) * d; });
+    }
+    $('inTable').innerHTML = table(cols, rows, { sortable: true });
+    if (ind.sortK != null) { const th = $('inTable').querySelector(`th[data-k="${ind.sortK}"]`); if (th) th.innerHTML += ind.sortDir > 0 ? ' ▲' : ' ▼'; }
+  }
+
+  function bindIndustry() {
+    seg('inRange', (d) => { if (!d.n) return; ind.n = +d.n; if (S.ind) { renderInChains(); renderInChain(); } });
+    $('inChains').addEventListener('click', (e) => {
+      const b = e.target.closest('.in-chain'); if (!b) return;
+      ind.chain = b.dataset.id; ind.sortK = null;
+      document.querySelectorAll('#inChains .in-chain').forEach((x) => x.classList.toggle('on', x === b));
+      renderInChain();
+    });
+    const pick = (e) => {
+      const b = e.target.closest('.chip, .in-pick'); if (b) { e.preventDefault(); inSelect(b.dataset.c); return true; }
+      const g = e.target.closest('.in-go'); if (g) { e.preventDefault(); if (g.dataset.id !== ind.chain) { ind.chain = g.dataset.id; ind.sortK = null; renderInChains(); renderInChain(); $('inTitle').scrollIntoView({ behavior: 'smooth', block: 'center' }); } return true; }
+      return false;
+    };
+    $('inFlow').addEventListener('click', pick);
+    $('inStock').addEventListener('click', (e) => {
+      const b = e.target.closest('.chip');
+      if (b) { e.preventDefault(); inSelect(b.dataset.c); return; }
+      pick(e);
+    });
+    $('inTable').addEventListener('click', (e) => {
+      if (pick(e)) { $('inStockCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+      const th = e.target.closest('th.sortable'); if (!th) return;
+      const k = +th.dataset.k;
+      if (ind.sortK === k) ind.sortDir = -ind.sortDir; else { ind.sortK = k; ind.sortDir = k <= 1 ? 1 : -1; }
+      const ch = S.ind.chains.find((c) => c.id === ind.chain);
+      renderInTable(ch, chainCodes(ch));
+    });
+    const go = () => {
+      if (!S.ind) return;
+      const q = $('inInput').value.trim(); if (!q) return;
+      const st = S.ind.stocks, Q = q.toUpperCase();
+      let c = st[Q] ? Q : Object.keys(st).find((x) => st[x].n === q) || Object.keys(st).find((x) => st[x].n.toUpperCase().includes(Q));
+      if (!c) { $('inInput').setCustomValidity('產業鏈裡沒有這檔'); $('inInput').reportValidity(); return; }
+      $('inInput').setCustomValidity('');
+      const has = (ch) => chainCodes(ch).some((x) => x.c === c);
+      const cur = S.ind.chains.find((x) => x.id === ind.chain);
+      if (!has(cur)) { ind.chain = S.ind.chains.find(has).id; ind.sortK = null; }
+      ind.sel = c; renderInChains(); renderInChain();
+      $('inInput').value = ''; $('inStockCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    $('inInput').addEventListener('change', go);
+    $('inInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  }
+
   function route() {
     const h = location.hash.replace(/^#/, '') || 'overview';
     const [tab, arg] = h.split('/');
-    const t = ['overview', 'stock', 'backtest', 'reports', 'v2'].includes(tab) ? tab : 'overview';
+    const t = ['overview', 'stock', 'backtest', 'reports', 'v2', 'industry'].includes(tab) ? tab : 'overview';
     document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + t));
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === t));
     if (t === 'overview' && current !== 'overview') renderOverview();
@@ -1192,6 +1474,7 @@
     if (t === 'backtest' && !bt.ran) { bt.ran = true; runBacktest(); }
     if (t === 'reports') renderReports().then(() => Object.values(charts).forEach((c) => c.resize()));
     if (t === 'v2') renderV2().then(() => Object.values(charts).forEach((c) => c.resize()));
+    if (t === 'industry') renderIndustry().then(() => Object.values(charts).forEach((c) => c.resize()));
     current = t;
     setTimeout(() => Object.values(charts).forEach((c) => c.resize()), 0);
     window.scrollTo(0, 0);
@@ -1211,6 +1494,7 @@
     if (current === 'backtest' && bt.ran) runBacktest();
     if (current === 'reports') renderReports();
     if (current === 'v2') renderV2();
+    if (current === 'industry') renderIndustry();
   }
 
   function bind() {
@@ -1251,6 +1535,7 @@
     seg('rpMarket', (d) => { rp.mk = d.k; renderReports(); });
     seg('rpH', (d) => { rp.h = d.h; renderReports(); });
     seg('v2H', (d) => { v2.h = d.h; renderV2(); });
+    bindIndustry();
     $('rpCurveSel').addEventListener('change', (e) => { rp.curve = e.target.value; renderRpCurve(S.picks.markets[rp.mk]); });
     $('rpOnlyPass').addEventListener('change', () => renderRpToday(S.picks.markets[rp.mk]));
     $('rpRecentSel').addEventListener('change', (e) => { rp.recentR = e.target.value; rp.page = 0; renderRpRecent(S.picks.markets[rp.mk]); });

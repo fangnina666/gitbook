@@ -42,6 +42,7 @@
       <a href="#backtest" data-tab="backtest" role="tab">回測</a>
       <a href="#reports" data-tab="reports" role="tab">報告回測與預測</a>
       <a href="#v2" data-tab="v2" role="tab">新版算法 v2</a>
+      <a href="#industry" data-tab="industry" role="tab">產業鏈</a>
     </nav>
     <div class="right">
       <span id="updated" class="muted small"></span>
@@ -374,6 +375,54 @@
             <li><b>同產業相比</b>：營收年增另外算一個「減去同產業當月中位數」的版本，避免整個族群一起成長時全部擠進前面。</li>
             <li><b>權值股增強</b>：跟上面的報告選股不同，範圍是全市場市值前 150 大，目標是贏加權指數。歷史資料從 2019 年起（今天市值前 400 大往回推，所以有倖存者偏差，「只照市值配置」本身就會贏大盤，請以「對基準」為主）。三因子 = 過去一年動能（排除最近一個月）、月營收年增、法人近 60 日買超 ÷ 市值，是看過回測才挑的；LightGBM 排序模型用 22 個特徵，每月只用已知結果的過去資料重新訓練。2026/12/07 之後的調整列為「上線後」。</li>
             <li><b>限制</b>：樣本約一年、候選池每天約 50 檔，因子之間高度相關（市值和法人成交規模幾乎是同一件事）。2026/12/04 之後的選股另外統計成「上線後」，那才是真正沒看過的驗證，需要累積幾個月。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 產業鏈（台美股） ================= -->
+    <section id="tab-industry" class="tab" hidden>
+      <div class="section-head">
+        <h1>產業鏈 <span class="muted">台股 × 美股</span> <span id="inAsof" class="muted small"></span></h1>
+        <div class="ctrls">
+          <div class="search in-search">
+            <input id="inInput" list="inList" placeholder="找個股：2330、NVDA、廣達…" autocomplete="off" />
+            <datalist id="inList"></datalist>
+          </div>
+          <div class="seg small" id="inRange"><span class="seg-label">漲跌</span><button data-n="5">5 日</button><button data-n="20" class="on">20 日</button><button data-n="60">60 日</button><button data-n="120">半年</button></div>
+        </div>
+      </div>
+      <div id="inPending" hidden></div>
+      <div id="inBody">
+        <div id="inChains" class="in-chains"></div>
+        <div class="card">
+          <div class="card-head">
+            <h2 id="inTitle"></h2>
+            <span class="muted small">點個股看介紹；<span class="mk tw">台</span> 台股、<span class="mk us">美</span> 美股，數字為所選期間漲跌（等權平均）</span>
+          </div>
+          <p id="inDesc" class="in-desc"></p>
+          <div id="inFlow" class="in-flow"></div>
+        </div>
+        <div class="grid2 in-detail-grid">
+          <div class="card" id="inStockCard">
+            <div id="inStock"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>產業鏈台美股走勢</h2><span class="muted small">鏈內個股等權平均，起點 = 100</span></div>
+            <div id="chInChain" class="chart"></div>
+            <p class="muted small" id="inChainNote"></p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>鏈內個股一覽</h2><span class="muted small">點欄位標題排序</span></div>
+          <div id="inTable" class="tbl-wrap"></div>
+        </div>
+        <div class="card method small">
+          <h2>資料說明</h2>
+          <ul>
+            <li>產業鏈分段與個股介紹為人工整理（<code>dashboard/build/industry_chains.py</code>），以公開資訊概括各公司主要業務與在鏈中的角色，不代表完整供應關係，也不是投資建議。</li>
+            <li>台股收盤價、三大法人來自證交所／櫃買中心；美股收盤價來自 Yahoo Finance（還原權值）。每天隨報告回測排程更新。</li>
+            <li>產業鏈走勢為鏈內台股、美股各自等權平均（每檔每日報酬平均後累乘），台美交易日不同，各自畫在自己的日期上。</li>
           </ul>
         </div>
       </div>

@@ -48,7 +48,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install
-        run: pip install -q numpy pandas pyarrow scipy lightgbm yfinance requests lxml
+        run: pip install -q numpy pandas pyarrow scipy scikit-learn lightgbm yfinance requests lxml
 
       - name: Update history
         run: |

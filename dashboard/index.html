@@ -324,6 +324,20 @@
       <div id="v2Body">
         <div class="kpis" id="v2Kpis"></div>
         <div class="card">
+          <div class="card-head"><h2>權值股增強：目標贏加權指數</h2><span class="muted small" id="enhNote"></span></div>
+          <div id="enhState" class="note small"></div>
+          <div id="enhTbl" class="tbl-wrap"></div>
+          <div class="card-head" style="margin-top:12px"><h3 class="small muted">每月第一個交易日調整的資金曲線（扣成本，起點 = 100）</h3></div>
+          <div id="chEnh" class="chart short"></div>
+          <div id="enhYears" class="tbl-wrap"></div>
+          <p class="muted small" id="enhFoot"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>本月建議持股比重</h2><span class="muted small" id="enhHoldNote"></span></div>
+          <div id="enhHold" class="tbl-wrap"></div>
+          <p class="muted small">市值前 150 大先照市值配置，再依分數加減碼：最看好加碼 50%、最不看好減碼 50%（「加減碼」= 建議比重 ÷ 市值比重 − 1）。因子欄是在這 150 檔裡的百分位（100 = 最高）。只是歷史統計推估，<b>不是投資建議</b>。</p>
+        </div>
+        <div class="card">
           <div class="card-head"><h2>v2 跟原本模型比較（同一段時間）</h2><span class="muted small" id="v2CmpNote"></span></div>
           <div id="v2Cmp" class="tbl-wrap"></div>
           <div class="card-head" style="margin-top:12px"><h3 class="small muted">每天買分數前 20%、持有期間輪流投入的資金曲線（扣成本，起點 = 100）</h3></div>
@@ -359,6 +373,7 @@
             <li><b>不由人挑因子</b>：每個進場日只看「已經出場」的過去資料，某因子每日 IC 的 t 值 ≥ 1 才採用（≤ −1 就反過來用），而且至少要有 40 個進場日的紀錄；v2 分數 = 採用因子百分位的平均，不訓練權重。上面的驗證數字只算「已經有足夠歷史、逐步決定」的日子。</li>
             <li><b>避免偷看未來</b>：月營收在次月 11 日之後才算公布；成交、融資、外資持股都只用訊號日（含）以前的資料。市值用「最新發行股數 × 當時收盤價」回推，發行股數的變化屬於小幅偷看。</li>
             <li><b>同產業相比</b>：營收年增另外算一個「減去同產業當月中位數」的版本，避免整個族群一起成長時全部擠進前面。</li>
+            <li><b>權值股增強</b>：跟上面的報告選股不同，範圍是全市場市值前 150 大，目標是贏加權指數。歷史資料從 2019 年起（今天市值前 400 大往回推，所以有倖存者偏差，「只照市值配置」本身就會贏大盤，請以「對基準」為主）。三因子 = 過去一年動能（排除最近一個月）、月營收年增、法人近 60 日買超 ÷ 市值，是看過回測才挑的；LightGBM 排序模型用 22 個特徵，每月只用已知結果的過去資料重新訓練。2026/12/07 之後的調整列為「上線後」。</li>
             <li><b>限制</b>：樣本約一年、候選池每天約 50 檔，因子之間高度相關（市值和法人成交規模幾乎是同一件事）。2026/12/04 之後的選股另外統計成「上線後」，那才是真正沒看過的驗證，需要累積幾個月。</li>
           </ul>
         </div>

@@ -1077,7 +1077,55 @@
     $('v2Asof').textContent = `價格資料至 ${fmtD(D.meta.price_to)}`;
     safe('v2Kpis', () => renderV2Kpis(D)); safe('chV2Curve', () => renderV2Cmp(D)); safe('chV2Quint', () => renderV2Quint(D));
     safe('v2Adopt', () => renderV2Adopt(D)); safe('v2Fac', () => renderV2Fac(D)); safe('v2Today', () => renderV2Today(D));
+    try { await renderEnh(); } catch (e) { console.error('enh', e); }
   }
+  // ---- 權值股增強（enhanced.json）
+  async function renderEnh() {
+    if (!S.enh) {
+      try { S.enh = await getJSON('enhanced.json'); } catch (e) { $('enhTbl').innerHTML = '<div class="empty">權值股增強資料還沒產生（enhanced.json）。</div>'; return; }
+    }
+    const E = S.enh, M = E.meta, st = E.strategies, b = base(), keys = ['three', 'lgb', 'base'];
+    $('enhNote').textContent = `市值前 ${M.uni_n} 大 · 每月調整 · ${fmtD(M.first)} 起`;
+    $('enhState').innerHTML = `本月 ${fmtD(M.rebal)} 調整，到 ${fmtD(M.price_to)} 加權指數 ${pct(M.mtd_tx)}。「對基準」= 比只照市值配置多賺多少（扣成本，年化），這才是算法本身的貢獻。`;
+    const tv = (t) => isNum(t) ? `<span class="muted small">t=${t.toFixed(1)}</span>` : '';
+    const cols = [
+      { h: '版本', l: true, v: (k) => `<b>${esc(st[k].label)}</b>` },
+      { h: '年化報酬', v: (k) => `${pct(st[k].all.ann, 1)} <span class="muted small">大盤 ${pct(st[k].all.tx_ann, 1)}</span>` },
+      { h: '對加權指數', v: (k) => pct(st[k].all.ex), cls: (k) => cls(st[k].all.ex) },
+      { h: '對基準', v: (k) => k === 'base' ? '—' : `${pct(st[k].all.act)} ${tv(st[k].all.act_t)}`, cls: (k) => k === 'base' ? '' : cls(st[k].all.act) },
+      { h: '前半／後半（對基準）', v: (k) => k === 'base' ? '—' : `${pct(st[k].all.act1)}／${pct(st[k].all.act2)}` },
+      { h: '贏大盤月份', v: (k) => pct(st[k].all.hit, 0).replace('+', '') },
+      { h: '最大回撤', v: (k) => pct(st[k].all.mdd, 1) },
+      { h: '月換手', v: (k) => pct(st[k].all.turn, 0).replace('+', '') },
+      { h: '上線後（月數・對大盤）', v: (k) => st[k].live ? `${st[k].live.n} 個月・${pct(st[k].live.ex)}` : '<span class="muted small">累積中</span>' },
+    ];
+    $('enhTbl').innerHTML = table(cols, keys);
+    const c0 = st.base.curve, col = { three: rpColor(0), lgb: rpColor(1), base: rpColor(2) };
+    chart('chEnh').setOption({
+      textStyle: b.textStyle, legend: b.legend, tooltip: { ...b.tooltip, valueFormatter: (v) => isNum(v) ? fmt(v, 1) : '—' },
+      grid: { left: 8, right: 12, top: 30, bottom: 8, containLabel: true },
+      xAxis: xCat(b, c0.d.map(fmtD)), yAxis: yVal(b),
+      series: [...keys.map((k) => ({ type: 'line', name: st[k].label, data: st[k].curve.eq, showSymbol: false, lineStyle: { width: k === 'base' ? 1.5 : 2, color: col[k] }, itemStyle: { color: col[k] } })),
+        { type: 'line', name: '加權指數', data: c0.tx, showSymbol: false, lineStyle: { width: 1.5, type: 'dashed', color: css('--s-bench') }, itemStyle: { color: css('--s-bench') } }],
+    }, true);
+    const yrs = Object.keys(st.three.all.years);
+    $('enhYears').innerHTML = table([{ h: '年度對加權指數', l: true, v: (k) => esc(st[k].label) }, ...yrs.map((y) => ({ h: y, v: (k) => pct(st[k].all.years[y]?.ex, 1), cls: (k) => cls(st[k].all.years[y]?.ex) }))], keys);
+    const imp = (M.lgb_importance || []).slice(0, 5).map((x) => `${x[0]} ${pct(x[1], 0).replace('+', '')}`).join('、');
+    $('enhFoot').textContent = `「只照市值配置」本身就贏大盤，主要是名單用今天的大型股往回推（倖存者偏差）。三因子的因子是看過回測才挑的，數字偏樂觀；LightGBM 每月只用過去資料重新訓練，目前最重要的特徵：${imp}。`;
+    const H2 = E.holdings.slice(0, 60);
+    $('enhHoldNote').textContent = `${fmtD(M.rebal)} 調整 · 依市值排序前 60 檔（共 ${E.holdings.length} 檔）`;
+    const tilt = (w, c) => isNum(w) && c ? w / c - 1 : null;
+    $('enhHold').innerHTML = table([
+      { h: '股票', l: true, v: (x) => `<a class="stk" href="#stock/${x.c}">${x.c} ${esc(x.n || nameOf(x.c))}</a>` },
+      { h: '產業', l: true, v: (x) => esc(x.ind || '—') },
+      { h: '市值比重', v: (x) => pct(x.capw, 2).replace('+', '') },
+      { h: '三因子比重', v: (x) => `${pct(x.w3, 2).replace('+', '')} <span class="muted small">${pct(tilt(x.w3, x.capw), 0)}</span>`, cls: (x) => cls(tilt(x.w3, x.capw)) },
+      { h: 'LightGBM 比重', v: (x) => `${pct(x.wl, 2).replace('+', '')} <span class="muted small">${pct(tilt(x.wl, x.capw), 0)}</span>`, cls: (x) => cls(tilt(x.wl, x.capw)) },
+      { h: '動能／營收／法人 百分位', v: (x) => `<span class="mono small">${x.f.mom12_1}／${x.f.rev}／${x.f.flow60}</span>` },
+      { h: '本月以來', v: (x) => pct(x.mtd, 1), cls: (x) => cls(x.mtd) },
+    ], H2);
+  }
+
   function renderV2Kpis(D) {
     const m = D.models[v2.h], o = D.v1_same_days[v2.h], t = m.top || {}, ot = o.top || {};
     const ad = Object.keys(D.adopt_now[v2.h] || {});

@@ -2,7 +2,7 @@
 - 報告列表
   - 2026 年
     - 12 月
-      - 2026-12-06
+      - 2026-12-07
         - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)
         - [email_body](/reports_his/email_body.md)
         - [README](/reports_his/README.md)

@@ -3,7 +3,9 @@ name: 每日報告調度
 # GitHub 排程常延遲數小時、偶爾整次跳過，所以不再讓每個 repo 各自「猜時間」跑。
 # 這個 workflow 一次最多盯 ~5.6 小時，每 4 分鐘檢查各 repo 的產出，
 # 前一步完成就立刻觸發下一步（workflow_dispatch 是即時的），最後同步到 gitbook。
-# 下面多個排程只是讓它能「接力」：任何一個準時起來，整條鏈就會往前推。
+# 每次跑到時間上限後會自己觸發下一次（workflow_dispatch 不受排程延遲影響），整天不中斷；
+# 下面的排程只是萬一接力斷掉（例如執行失敗）時把它重新叫起來。
+# 12/07 實測：17:20 那次結束後，後面的排程隔了 13 小時都沒起來，所以改成自己接力。
 # 詳見 scripts/conductor.py。gitbook 是 public repo，等待時間不計 Actions 分鐘。
 on:
   schedule:
@@ -45,3 +47,15 @@ jobs:
           DRY_RUN: ${{ github.event.inputs.mode == 'dry' && '1' || '' }}
           BUDGET_MIN: ${{ github.event.inputs.mode == 'dry' && '1' || '335' }}
         run: python3 scripts/conductor.py
+
+      # 接力：正常結束或失敗都觸發下一次；被新的一次取消（cancelled）時不觸發，避免互相取消
+      - name: Hand over to next run
+        if: ${{ (success() || failure()) && (github.event_name != 'workflow_dispatch' || github.event.inputs.mode == 'run') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/conductor.yml/dispatches" \
+            -d '{"ref":"main","inputs":{"mode":"run"}}'
+          echo "已觸發下一次調度"

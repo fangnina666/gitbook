@@ -393,15 +393,13 @@ def main() -> int:
             all_done = False
         now = now_utc()
         if now + timedelta(seconds=POLL_SEC) >= deadline:
-            log("已到本次執行時間上限，交給下一個排程接手")
+            log("已到本次執行時間上限，接力給下一次執行")
             break
         if all_done:
+            # 不再提早結束：GitHub 排程可能隔十幾小時才起來，所以一路盯到時間上限，再自己接力
             upcoming = [e for e in next_events(now) if e < deadline]
-            if not upcoming:
-                log("目前該有的報告都已上線，下一個時間點超出本次執行範圍，結束")
-                break
-            wake = min(upcoming)
-            log(f"都完成了，等到 {wake.astimezone(TPE):%H:%M}（台北）再檢查")
+            wake = min(upcoming) if upcoming else deadline - timedelta(seconds=POLL_SEC)
+            log(f"都完成了，等到 {wake.astimezone(TPE):%m-%d %H:%M}（台北）再檢查")
             _time.sleep(max(POLL_SEC, (wake - now).total_seconds()))
             continue
         _time.sleep(POLL_SEC)

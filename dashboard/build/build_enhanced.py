@@ -35,6 +35,8 @@ H = 20                    # 模型標籤：之後 20 個交易日報酬
 UNI_N = 150
 COST = 0.00585
 TILT = 0.5
+SEEDS = (0, 1, 2, 3, 4)  # 混合版用 5 個 LightGBM 平均
+N_JOBS = 2
 LIVE_FROM = "20261207"
 THREE = ("mom12_1", "rev", "flow60")
 T0 = time.time()
@@ -227,22 +229,46 @@ def build(d: Data):
     j3 = [d.FN.index(f) for f in THREE]
 
     import lightgbm as lgb
-    lgb_cache = {}
+    memo = {}
 
-    def lgb_score(k):
+    def fit_lgb(k, seed):
+        """第 k 次調整、某個亂數種子的 LightGBM 預測（只用出場日 < 調整日的樣本）；結果快取，給各版本共用。"""
+        if (k, seed) in memo:
+            return memo[(k, seed)]
         past = [s for s in TR if s["e"] < S[k]["t"]]
         if len(past) < 100:
-            return None, None
+            memo[(k, seed)] = (None, None)
+            return memo[(k, seed)]
         m = lgb.LGBMRanker(objective="lambdarank", n_estimators=200, learning_rate=0.03, num_leaves=7, min_child_samples=50,
                            subsample=0.8, subsample_freq=1, colsample_bytree=0.7, reg_lambda=5.0, verbose=-1,
-                           label_gain=list(range(5)), random_state=0)
+                           label_gain=list(range(5)), random_state=seed, n_jobs=N_JOBS)
         m.fit(np.vstack([s["X"] for s in past]), np.concatenate([s["q"] for s in past]), group=[len(s["q"]) for s in past])
-        return pct(m.predict(S[k]["X"])), m
+        memo[(k, seed)] = (pct(m.predict(S[k]["X"])), m)
+        return memo[(k, seed)]
+
+    def lgb_score(k):
+        return fit_lgb(k, 0)
+
+    def mix_score(k):
+        """LightGBM（5 個種子平均）與三因子各半，再換成百分位。"""
+        ps = [fit_lgb(k, sd)[0] for sd in SEEDS]
+        three = S[k]["X"][:, j3].mean(1)
+        if ps[0] is None:
+            return None, None
+        return pct(0.5 * np.mean(ps, 0) + 0.5 * three), None
+
+    def defended(t):
+        """空頭防守：調整日加權指數在 200 日線之下就不加減碼。"""
+        return bool(np.isfinite(MA[t]) and d.tx[t] < MA[t])
+
+    MA = pd.Series(d.tx).rolling(200, min_periods=100).mean().values
 
     scorers = {
         "base": lambda k: (None, None),
         "three": lambda k: (S[k]["X"][:, j3].mean(1), None),
         "lgb": lgb_score,
+        "three_d": lambda k: (None, None) if defended(S[k]["t"]) else (S[k]["X"][:, j3].mean(1), None),
+        "mix_d": lambda k: (None, None) if defended(S[k]["t"]) else mix_score(k),
     }
     out = {}
     last_model = None
@@ -262,7 +288,7 @@ def build(d: Data):
             prev = wd
             ret = float(np.nansum(w * s["y"])) - (turn * COST if prev is not None and k > 0 else COST / 2)
             rows.append({"d": d.dates[s["t"]], "e": d.dates[s["e"]], "ret": ret, "tx": float(s["b"]), "turn": turn,
-                         "active": sc is not None or name == "base", "open": s["open"], "w": w, "sc": sc})
+                         "active": sc is not None or name in ("base", "three_d") or (name == "mix_d" and fit_lgb(k, 0)[0] is not None), "open": s["open"], "w": w, "sc": sc})
         out[name] = rows
         log(f"{name} 完成")
 
@@ -297,7 +323,8 @@ def build(d: Data):
         }
 
     res = {"strategies": {}}
-    label = {"base": "只照市值配置（基準）", "three": "三因子增強", "lgb": "LightGBM 排序增強"}
+    label = {"base": "只照市值配置（基準）", "three": "三因子增強", "lgb": "LightGBM 排序增強",
+             "three_d": "三因子＋空頭防守", "mix_d": "LightGBM×三因子混合＋防守"}
     for n, rows in out.items():
         rs = [r for r in rows if r["d"] >= first]
         eq, bq = [100.0], [100.0]
@@ -314,6 +341,7 @@ def build(d: Data):
     ix = s["ix"]
     hold = []
     w3, wl = out["three"][-1]["w"], out["lgb"][-1]["w"]
+    wd3, wmx = out["three_d"][-1]["w"], out["mix_d"][-1]["w"]
     sc3, scl = out["three"][-1]["sc"], out["lgb"][-1]["sc"]
     for i, c in enumerate(ix):
         code = d.codes[c]
@@ -321,7 +349,7 @@ def build(d: Data):
         cur = d.P[c, d.T - 1]
         hold.append({
             "c": code, "n": d.names.get(code, ""), "ind": d.ind.get(code, ""),
-            "capw": r4(s["capw"][i], 5), "w3": r4(w3[i], 5), "wl": r4(wl[i], 5),
+            "capw": r4(s["capw"][i], 5), "w3": r4(w3[i], 5), "wl": r4(wl[i], 5), "wd3": r4(wd3[i], 5), "wmx": r4(wmx[i], 5),
             "s3": int(round(100 * sc3[i])) if sc3 is not None else None, "sl": int(round(100 * scl[i])) if scl is not None else None,
             "f": {k: int(round(100 * s["X"][i, d.FN.index(k)])) for k in THREE},
             "mtd": r4(cur / p0 - 1) if np.isfinite(cur) and np.isfinite(p0) else None,
@@ -337,6 +365,8 @@ def build(d: Data):
         "rebal": d.dates[s["t"]], "first": first, "live_from": LIVE_FROM, "uni_n": UNI_N, "tilt": TILT, "cost": COST,
         "three": list(THREE), "lgb_importance": imp, "hist_from": d.dates[0],
         "mtd_tx": r4(d.tx[-1] / d.tx[s["t"]] - 1),
+        "defended_now": defended(s["t"]), "ma200_at_rebal": r4(MA[s["t"]], 1), "tx_at_rebal": r4(d.tx[s["t"]], 1),
+        "defended_months": [d.dates[x["t"]] for x in S if defended(x["t"])],
     }
     return res
 

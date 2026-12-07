@@ -1084,9 +1084,9 @@
     if (!S.enh) {
       try { S.enh = await getJSON('enhanced.json'); } catch (e) { $('enhTbl').innerHTML = '<div class="empty">權值股增強資料還沒產生（enhanced.json）。</div>'; return; }
     }
-    const E = S.enh, M = E.meta, st = E.strategies, b = base(), keys = ['three', 'lgb', 'base'];
+    const E = S.enh, M = E.meta, st = E.strategies, b = base(), keys = ['three_d', 'mix_d', 'three', 'lgb', 'base'].filter((k) => st[k]);
     $('enhNote').textContent = `市值前 ${M.uni_n} 大 · 每月調整 · ${fmtD(M.first)} 起`;
-    $('enhState').innerHTML = `本月 ${fmtD(M.rebal)} 調整，到 ${fmtD(M.price_to)} 加權指數 ${pct(M.mtd_tx)}。「對基準」= 比只照市值配置多賺多少（扣成本，年化），這才是算法本身的貢獻。`;
+    $('enhState').innerHTML = `本月 ${fmtD(M.rebal)} 調整，到 ${fmtD(M.price_to)} 加權指數 ${pct(M.mtd_tx)}。` + (M.defended_now === undefined ? '' : M.defended_now ? `<b class="down">調整日加權指數在 200 日線之下，防守版本這個月不加減碼。</b>` : `調整日加權指數在 200 日線之上，防守版本照常加減碼。`) + `「對基準」= 比只照市值配置多賺多少（扣成本，年化），這才是算法本身的貢獻。`;
     const tv = (t) => isNum(t) ? `<span class="muted small">t=${t.toFixed(1)}</span>` : '';
     const cols = [
       { h: '版本', l: true, v: (k) => `<b>${esc(st[k].label)}</b>` },
@@ -1100,18 +1100,18 @@
       { h: '上線後（月數・對大盤）', v: (k) => st[k].live ? `${st[k].live.n} 個月・${pct(st[k].live.ex)}` : '<span class="muted small">累積中</span>' },
     ];
     $('enhTbl').innerHTML = table(cols, keys);
-    const c0 = st.base.curve, col = { three: rpColor(0), lgb: rpColor(1), base: rpColor(2) };
+    const c0 = st.base.curve, col = { three_d: rpColor(0), mix_d: rpColor(1), three: rpColor(2), lgb: rpColor(3), base: rpColor(4) };
     chart('chEnh').setOption({
       textStyle: b.textStyle, legend: b.legend, tooltip: { ...b.tooltip, valueFormatter: (v) => isNum(v) ? fmt(v, 1) : '—' },
       grid: { left: 8, right: 12, top: 30, bottom: 8, containLabel: true },
       xAxis: xCat(b, c0.d.map(fmtD)), yAxis: yVal(b),
-      series: [...keys.map((k) => ({ type: 'line', name: st[k].label, data: st[k].curve.eq, showSymbol: false, lineStyle: { width: k === 'base' ? 1.5 : 2, color: col[k] }, itemStyle: { color: col[k] } })),
+      series: [...keys.map((k) => ({ type: 'line', name: st[k].label, data: st[k].curve.eq, showSymbol: false, lineStyle: { width: k.endsWith('_d') ? 2.5 : 1.5, color: col[k] }, itemStyle: { color: col[k] } })),
         { type: 'line', name: '加權指數', data: c0.tx, showSymbol: false, lineStyle: { width: 1.5, type: 'dashed', color: css('--s-bench') }, itemStyle: { color: css('--s-bench') } }],
     }, true);
     const yrs = Object.keys(st.three.all.years);
     $('enhYears').innerHTML = table([{ h: '年度對加權指數', l: true, v: (k) => esc(st[k].label) }, ...yrs.map((y) => ({ h: y, v: (k) => pct(st[k].all.years[y]?.ex, 1), cls: (k) => cls(st[k].all.years[y]?.ex) }))], keys);
     const imp = (M.lgb_importance || []).slice(0, 5).map((x) => `${x[0]} ${pct(x[1], 0).replace('+', '')}`).join('、');
-    $('enhFoot').textContent = `「只照市值配置」本身就贏大盤，主要是名單用今天的大型股往回推（倖存者偏差）。三因子的因子是看過回測才挑的，數字偏樂觀；LightGBM 每月只用過去資料重新訓練，目前最重要的特徵：${imp}。`;
+    $('enhFoot').textContent = `「只照市值配置」本身就贏大盤，主要是名單用今天的大型股往回推（倖存者偏差）。三因子的因子是看過回測才挑的，改成每月滾動挑選時這個優勢幾乎消失，實際上線請預期只有 0～1%。防守版本：調整日加權指數在 200 日線之下就只照市值配置。混合版 = 5 個 LightGBM 平均和三因子各半。LightGBM 目前最重要的特徵：${imp}。`;
     const H2 = E.holdings.slice(0, 60);
     $('enhHoldNote').textContent = `${fmtD(M.rebal)} 調整 · 依市值排序前 60 檔（共 ${E.holdings.length} 檔）`;
     const tilt = (w, c) => isNum(w) && c ? w / c - 1 : null;
@@ -1121,6 +1121,8 @@
       { h: '市值比重', v: (x) => pct(x.capw, 2).replace('+', '') },
       { h: '三因子比重', v: (x) => `${pct(x.w3, 2).replace('+', '')} <span class="muted small">${pct(tilt(x.w3, x.capw), 0)}</span>`, cls: (x) => cls(tilt(x.w3, x.capw)) },
       { h: 'LightGBM 比重', v: (x) => `${pct(x.wl, 2).replace('+', '')} <span class="muted small">${pct(tilt(x.wl, x.capw), 0)}</span>`, cls: (x) => cls(tilt(x.wl, x.capw)) },
+      { h: '三因子＋防守', v: (x) => isNum(x.wd3) ? `${pct(x.wd3, 2).replace('+', '')} <span class="muted small">${pct(tilt(x.wd3, x.capw), 0)}</span>` : '—', cls: (x) => cls(tilt(x.wd3, x.capw)) },
+      { h: '混合＋防守', v: (x) => isNum(x.wmx) ? `${pct(x.wmx, 2).replace('+', '')} <span class="muted small">${pct(tilt(x.wmx, x.capw), 0)}</span>` : '—', cls: (x) => cls(tilt(x.wmx, x.capw)) },
       { h: '動能／營收／法人 百分位', v: (x) => `<span class="mono small">${x.f.mom12_1}／${x.f.rev}／${x.f.flow60}</span>` },
       { h: '本月以來', v: (x) => pct(x.mtd, 1), cls: (x) => cls(x.mtd) },
     ], H2);

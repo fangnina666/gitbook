@@ -6,6 +6,7 @@
         - [📈 WaveScore 智能解說 (20261209)](/reports_his/wave_score_20261209_summary_gai.md)
         - [result_台股券商分點_20261209](/reports_his/result_台股券商分點_20261209.md)
         - [📌 選股摘要 (20261209)](/reports_his/result_combined_reco_20261209.md)
+        - [result_美股_20261209_212419](/reports_his/result_美股_20261209_212419.md)
         - [result_法人進出_20261209](/reports_his/result_法人進出_20261209.md)
         - [result_法人偷偷買_20261209](/reports_his/result_法人偷偷買_20261209.md)
         - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)

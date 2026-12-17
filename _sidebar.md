@@ -3,6 +3,8 @@
   - 2026 年
     - 12 月
       - 2026-12-17
+        - [📈 WaveScore 智能解說 (20261217)](/reports_his/wave_score_20261217_summary_gai.md)
+        - [result_台股券商分點_20261217](/reports_his/result_台股券商分點_20261217.md)
         - [result_法人進出_20261217](/reports_his/result_法人進出_20261217.md)
         - [result_法人偷偷買_20261217](/reports_his/result_法人偷偷買_20261217.md)
         - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)

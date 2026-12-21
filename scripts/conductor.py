@@ -115,6 +115,22 @@ def busy_or_cooling(key: str) -> str | None:
     return None
 
 
+def combined_failures_since(since: datetime) -> int:
+    """WaveScore 完成後，綜合推薦失敗了幾次；查不到時當作 0。"""
+    repo, wf = WF["combined"]
+    try:
+        runs = api("GET", f"/repos/{OWNER}/{repo}/actions/workflows/{wf}/runs?per_page=20",
+                   token=token_for(repo))["workflow_runs"]
+    except Exception:  # noqa: BLE001
+        return 0
+    n = 0
+    for r in runs:
+        t = datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
+        if t >= since and r.get("conclusion") == "failure":
+            n += 1
+    return n
+
+
 def trigger(key: str, why: str, inputs: dict | None = None) -> None:
     if dispatched.get(key, 0) >= MAX_PER_RUN.get(key, 99):
         return
@@ -293,7 +309,9 @@ def step(repos: dict[str, Repo]) -> bool:
     if broker_done and not wave_done and (t86_done or force_wave):
         trigger("wave", f"{ds} 分點{'與 T86 ' if t86_done else ''}已到齊")
     if wave_done and not combined_done and wave_time and now - wave_time > timedelta(minutes=20):
-        if not busy_or_cooling("wave"):
+        if combined_failures_since(wave_time) >= 2:
+            log(f"綜合推薦 {ds} 已連續失敗兩次，今天不再重跑（避免每半小時重寄報告）")
+        elif not busy_or_cooling("wave"):
             trigger("combined", f"{ds} WaveScore 已完成但綜合推薦沒接上")
 
     # 4) 美股

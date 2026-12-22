@@ -42,6 +42,7 @@
       <a href="#backtest" data-tab="backtest" role="tab">回測</a>
       <a href="#reports" data-tab="reports" role="tab">報告回測與預測</a>
       <a href="#v2" data-tab="v2" role="tab">新版算法 v2</a>
+      <a href="#breakout" data-tab="breakout" role="tab">起漲訊號</a>
       <a href="#industry" data-tab="industry" role="tab">產業鏈</a>
     </nav>
     <div class="right">
@@ -375,6 +376,42 @@
             <li><b>同產業相比</b>：營收年增另外算一個「減去同產業當月中位數」的版本，避免整個族群一起成長時全部擠進前面。</li>
             <li><b>權值股增強</b>：跟上面的報告選股不同，範圍是全市場市值前 150 大，目標是贏加權指數。歷史資料從 2019 年起（今天市值前 400 大往回推，所以有倖存者偏差，「只照市值配置」本身就會贏大盤，請以「對基準」為主）。三因子 = 過去一年動能（排除最近一個月）、月營收年增、法人近 60 日買超 ÷ 市值，是看過回測才挑的；LightGBM 排序模型用 22 個特徵，每月只用已知結果的過去資料重新訓練。2026/12/07 另外加上兩個改良版：「三因子＋空頭防守」（調整日加權指數在 200 日線之下就不加減碼）、「LightGBM×三因子混合＋防守」（5 個 LightGBM 平均與三因子各半）。2026/12/07 之後的調整列為「上線後」。</li>
             <li><b>限制</b>：樣本約一年、候選池每天約 50 檔，因子之間高度相關（市值和法人成交規模幾乎是同一件事）。2026/12/04 之後的選股另外統計成「上線後」，那才是真正沒看過的驗證，需要累積幾個月。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 起漲訊號（獨立資料 breakout.json） ================= -->
+    <section id="tab-breakout" class="tab" hidden>
+      <div class="section-head"><h1>起漲訊號 <span id="boAsof" class="muted"></span></h1></div>
+      <div class="note warn small">⚠️ 這是<b>追蹤中的實驗名單</b>，還沒有證明能穩定獲利，<b>不是投資建議</b>。現有報告與名單都沒有改動。</div>
+      <div id="boPending" class="card" hidden></div>
+      <div id="boBody">
+        <div id="boMkt" class="note"></div>
+        <div class="card">
+          <div class="card-head"><h2>最新起漲名單</h2><span class="muted small" id="boTodayNote"></span></div>
+          <div id="boToday" class="tbl-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>上線後成績</h2><span class="muted small" id="boLiveNote"></span></div>
+          <div id="boLive" class="tbl-wrap"></div>
+          <p class="muted small">訊號隔天收盤買進。「實際報酬」與「對加權指數」已扣來回成本 0.585%；「對同池平均」是跟市值前 400 大的等權平均比，未扣成本。</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>近期訊號與後續表現</h2><span class="muted small" id="boHistNote"></span></div>
+          <div id="boHist" class="tbl-wrap"></div>
+        </div>
+        <div class="card method small">
+          <h2>條件與回測依據</h2>
+          <ul>
+            <li><b>股票池</b>：當天市值前 400 大。更小的股票在回測中突破後沒有比較好。</li>
+            <li><b>盤整</b>：近 5 日內，股價波動幅度（20 日布林帶寬）曾落在自己近 120 日最窄的 30%。</li>
+            <li><b>突破</b>：收盤價創 60 日新高，且成交量達前 20 日均量的 1.5 倍以上。</li>
+            <li><b>剛開始漲</b>：60 日均線向上，近 20 日漲幅低於 15%。</li>
+            <li><b>報告點名</b>：近 5 個交易日被任一份台股報告點名。標籤會寫出分組，「偏空」「反轉候選（風險）」也算點名，請一併看。</li>
+            <li><b>回測（2019～2026/12，大盤在 60 日均線上時）</b>：5 日對同池平均 2019–23 年 +0.3%、2024–26 年 +0.8%，都未扣成本，扣掉後所剩不多。</li>
+            <li><b>回測（報告點名＋突破，2026/3 起）</b>：335 次，5 日對市場平均 +2.1%（未扣成本），勝率 42%，獲利集中在少數大漲股。這段回測沒有成交量資料，所以沒套用放量條件。</li>
+            <li><b>名單凍結</b>：隔天收盤價出現後，當天名單就不再更動，之後只補上報酬。</li>
           </ul>
         </div>
       </div>

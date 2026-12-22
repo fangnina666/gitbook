@@ -1,0 +1,69 @@
+name: 起漲訊號
+
+# 跟其他報告、回測分開：盤整後放量突破的名單與上線後追蹤，輸出 dashboard/data/breakout.json。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'reports_his/result_*.md'
+      - 'dashboard/data/market.json'
+      - 'dashboard/build/build_breakout.py'
+      - '.github/workflows/breakout.yml'
+  schedule:
+    - cron: '20 23 * * *'     # 台灣 07:20（夜間報告與補充資料更新之後）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: breakout
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+          ref: main   # 排隊的那一輪改拿最新的 main，才讀得到上一輪凍結的名單
+
+      - name: Checkout stock_legal_info（只取成交量與市值）
+        uses: actions/checkout@v4
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/daily/price/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas pyarrow
+
+      - name: Build breakout.json
+        run: python dashboard/build/build_breakout.py --extra _src/stock_legal_info/data/extra
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/breakout.json
+          if git diff --staged --quiet; then
+            echo "No changes"; exit 0
+          fi
+          git commit -q -m "chore(dashboard): update breakout $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

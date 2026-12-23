@@ -389,20 +389,44 @@
       <div id="boBody">
         <div id="boMkt" class="note"></div>
         <div class="card">
-          <div class="card-head"><h2>最新起漲名單</h2><span class="muted small" id="boTodayNote"></span></div>
+          <div class="card-head"><h2>盤整突破：最新名單</h2><span class="muted small" id="boTodayNote"></span></div>
           <div id="boToday" class="tbl-wrap"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>上線後成績</h2><span class="muted small" id="boLiveNote"></span></div>
+          <div class="card-head"><h2>盤整突破：上線後成績</h2><span class="muted small" id="boLiveNote"></span></div>
           <div id="boLive" class="tbl-wrap"></div>
           <p class="muted small">訊號隔天收盤買進。「實際報酬」與「對加權指數」已扣來回成本 0.585%；「對同池平均」是跟市值前 400 大的等權平均比，未扣成本。</p>
         </div>
         <div class="card">
-          <div class="card-head"><h2>近期訊號與後續表現</h2><span class="muted small" id="boHistNote"></span></div>
+          <div class="card-head"><h2>盤整突破：近期訊號與後續表現</h2><span class="muted small" id="boHistNote"></span></div>
           <div id="boHist" class="tbl-wrap"></div>
         </div>
+        <div class="card">
+          <div class="card-head"><h2>跌深反彈：最新名單</h2><span class="muted small" id="rbTodayNote"></span></div>
+          <p class="muted small">大跌後正在反彈的股票，<b>風險比盤整突破高</b>，只追蹤、不納入任何選股。</p>
+          <div id="rbToday" class="tbl-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>跌深反彈：上線後成績</h2><span class="muted small" id="rbLiveNote"></span></div>
+          <div id="rbLive" class="tbl-wrap"></div>
+          <p class="muted small">計算方式同上，但同一天的訊號先平均、每天權重相同，避免大跌後一天上百檔的日子主導結果。</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>跌深反彈：近期訊號與後續表現</h2><span class="muted small" id="rbHistNote"></span></div>
+          <div id="rbHist" class="tbl-wrap"></div>
+        </div>
         <div class="card method small">
-          <h2>條件與回測依據</h2>
+          <h2>跌深反彈：條件與回測依據</h2>
+          <ul>
+            <li><b>跌深</b>：市值前 400 大，近 15 日最低收盤價比 60 日最高收盤價低 25% 以上，而且就是 60 日最低價。</li>
+            <li><b>反彈</b>：當天漲 5% 以上。成交量達前 20 日均量 3 倍會標「爆量」，但不是入選條件，因為回測中有沒有爆量差異不大。</li>
+            <li><b>回測（大型股，跌深＋漲 5%）</b>：抱 20 日對同池平均 2019–23 年 +2.3%、2024–26 年 +3.6%（未扣成本）；抱 5 日只有 +0.4%、+0.7%。</li>
+            <li><b>回測偏樂觀</b>：上面用的是現在的大型股名單，跌深後沒爬起來的公司不在裡面。改用 2025/12 起的全市場股價，前 400 大抱 20 日的勝率只有 50%，一半的股票中途曾跌 10% 以上。</li>
+            <li><b>訊號很集中</b>：大跌後的反彈日可能一次出現上百檔（2026/11/24 有 223 檔），這時比較像整個市場在反彈，不是個股訊號。</li>
+          </ul>
+        </div>
+        <div class="card method small">
+          <h2>盤整突破：條件與回測依據</h2>
           <ul>
             <li><b>股票池</b>：當天市值前 400 大。更小的股票在回測中突破後沒有比較好。</li>
             <li><b>盤整</b>：近 5 日內，股價波動幅度（20 日布林帶寬）曾落在自己近 120 日最窄的 30%。</li>

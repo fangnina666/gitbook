@@ -1253,24 +1253,42 @@
     $('boTodayNote').textContent = `${fmtD(M.last)} 收盤後 · ${today.length} 檔`;
     $('boToday').innerHTML = table(cols, today, { empty: '這一天沒有股票同時符合全部條件' });
 
-    const L = D.live, g = (k, h) => L[k].by_h[h];
-    $('boLiveNote').textContent = `${fmtD(M.start)} 起的訊號`;
+    boLive('bo', D.live, M.start, { all: '全部', picked: '有報告點名', other: '沒有報告點名' });
+    boHist('bo', D.signals, M.start, [cols[0], cols[4], cols[6]]);
+
+    const RB = D.rebound;
+    if (!RB) { $('rbToday').innerHTML = '<div class="empty">跌深反彈還沒產生。排程跑過一次後就會出現。</div>'; return; }
+    const vol = { h: '量能（倍）', v: (x) => `${x.vr >= RB.vol ? '<span class="rtag">爆量</span> ' : ''}${fmt(x.vr, 1)}` };
+    const dd = { h: '60 日高低點跌幅', v: (x) => pct(x.dd, 0), cls: (x) => cls(x.dd) };
+    const rbToday = RB.signals.filter((x) => x.d === M.last);
+    $('rbTodayNote').textContent = `${fmtD(M.last)} 收盤後 · ${rbToday.length} 檔${rbToday.length > 50 ? '，只列量能最大的 50 檔' : ''}`;
+    $('rbToday').innerHTML = table([cols[0], cols[1], cols[2], cols[3], dd,
+      { h: '離低點已漲', v: (x) => pct(x.up_low, 0), cls: (x) => cls(x.up_low) }, vol, cols[6]], rbToday.slice(0, 50), { empty: '這一天沒有股票符合條件' });
+    boLive('rb', RB.live, RB.start, { all: '全部', big: '爆量（3 倍以上）', other: '沒有爆量' });
+    boHist('rb', RB.signals, RB.start, [cols[0], dd, vol, cols[6]]);
+  }
+  // 上線後成績表（盤整突破 bo、跌深反彈 rb 共用）
+  function boLive(id, L, start, names) {
+    const g = (k, h) => L[k].by_h[h];
+    $(id + 'LiveNote').textContent = `${fmtD(start)} 起的訊號`;
     const cell = (h, f) => (k) => g(k, h).n ? `${pct(g(k, h)[f])}` : '—';
-    $('boLive').innerHTML = L.all.n ? table([
-      { h: '訊號', l: true, v: (k) => `<b>${{ all: '全部', picked: '有報告點名', other: '沒有報告點名' }[k]}</b>` },
+    $(id + 'Live').innerHTML = L.all.n ? table([
+      { h: '訊號', l: true, v: (k) => `<b>${names[k]}</b>` },
       { h: '訊號數', v: (k) => L[k].n },
       ...['5', '10', '20'].flatMap((h) => [
         { h: `${h} 日實際報酬`, v: (k) => g(k, h).n ? `${pct(g(k, h).net)} <span class="muted small">勝率 ${(g(k, h).win * 100).toFixed(0)}%・${g(k, h).n} 筆</span>` : '<span class="muted small">累積中</span>', cls: (k) => cls(g(k, h).net) },
         { h: `${h} 日對同池平均`, v: cell(h, 'pool'), cls: (k) => cls(g(k, h).pool) },
         { h: `${h} 日對加權指數`, v: cell(h, 'tx'), cls: (k) => cls(g(k, h).tx) },
       ]),
-    ], ['all', 'picked', 'other']) : '<div class="empty">上線後還沒有訊號，累積中</div>';
-
-    const hist = D.signals.slice(0, 100), pf = (h) => ({ h: `${h} 日`, v: (x) => pct(x.perf[h]?.net, 1), cls: (x) => cls(x.perf[h]?.net) });
-    $('boHistNote').textContent = `最近 ${hist.length} 筆 · 報酬已扣成本`;
-    $('boHist').innerHTML = table([
-      { h: '訊號日', l: true, v: (x) => fmtD(x.d) + (x.d < M.start ? ' <span class="muted small">上線前</span>' : '') },
-      cols[0], cols[4], cols[6],
+    ], Object.keys(names)) : '<div class="empty">上線後還沒有訊號，累積中</div>';
+  }
+  // 近期訊號與後續表現
+  function boHist(id, signals, start, mid) {
+    const hist = signals.slice(0, 100), pf = (h) => ({ h: `${h} 日`, v: (x) => pct(x.perf[h]?.net, 1), cls: (x) => cls(x.perf[h]?.net) });
+    $(id + 'HistNote').textContent = `最近 ${hist.length} 筆 · 報酬已扣成本`;
+    $(id + 'Hist').innerHTML = table([
+      { h: '訊號日', l: true, v: (x) => fmtD(x.d) + (x.d < start ? ' <span class="muted small">上線前</span>' : '') },
+      ...mid,
       { h: '大盤', v: (x) => x.up ? '均線上' : '均線下' },
       { h: '進場價', v: (x) => x.ep ? fmt(x.ep, 2) : '<span class="muted small">待進場</span>' },
       pf('5'), pf('10'), pf('20'),

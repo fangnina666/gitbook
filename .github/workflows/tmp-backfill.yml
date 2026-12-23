@@ -1,0 +1,22 @@
+name: tmp-backfill
+on:
+  push:
+    branches: [claude/project-thread-6zwucg]
+    paths: ['.github/workflows/tmp-backfill.yml']
+permissions:
+  contents: read
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        r: ['20250901 20251231','20260101 20260430','20260501 20260831','20260901 20261223']
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: dashboard/build}
+      - run: |
+          pip install -q requests; set -- ${{ matrix.r }}
+          python dashboard/build/build_summary.py --from $1 --to $2 --out out.json || true
+          echo "@@$(gzip -c out.json | base64 -w0)@@"

@@ -1,0 +1,71 @@
+name: 精選名單
+
+# 從五份台股報告的點名中篩出每天最多 8 檔，並和綜合推薦並排記成績，輸出 dashboard/data/select.json。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'reports_his/result_*.md'
+      - 'dashboard/data/market.json'
+      - 'dashboard/build/build_select.py'
+      - 'dashboard/build/build_picks.py'
+      - 'dashboard/build/build_picks_v2.py'
+      - '.github/workflows/select.yml'
+  schedule:
+    - cron: '40 23 * * *'     # 台灣 07:40（夜間報告與補充資料更新之後）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: select
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+          ref: main   # 排隊的那一輪改拿最新的 main，才讀得到上一輪凍結的名單
+
+      - name: Checkout stock_legal_info（只取補充資料）
+        uses: actions/checkout@v4
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas pyarrow
+
+      - name: Build select.json
+        run: python dashboard/build/build_select.py --extra _src/stock_legal_info/data/extra
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/select.json
+          if git diff --staged --quiet; then
+            echo "No changes"; exit 0
+          fi
+          git commit -q -m "chore(dashboard): update select $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

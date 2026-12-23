@@ -38,6 +38,7 @@
     </div>
     <nav class="tabs" role="tablist">
       <a href="#overview" data-tab="overview" role="tab">市場總覽</a>
+      <a href="#select" data-tab="select" role="tab">精選名單</a>
       <a href="#stock" data-tab="stock" role="tab">個股分析</a>
       <a href="#backtest" data-tab="backtest" role="tab">回測</a>
       <a href="#reports" data-tab="reports" role="tab">報告回測與預測</a>
@@ -376,6 +377,45 @@
             <li><b>同產業相比</b>：營收年增另外算一個「減去同產業當月中位數」的版本，避免整個族群一起成長時全部擠進前面。</li>
             <li><b>權值股增強</b>：跟上面的報告選股不同，範圍是全市場市值前 150 大，目標是贏加權指數。歷史資料從 2019 年起（今天市值前 400 大往回推，所以有倖存者偏差，「只照市值配置」本身就會贏大盤，請以「對基準」為主）。三因子 = 過去一年動能（排除最近一個月）、月營收年增、法人近 60 日買超 ÷ 市值，是看過回測才挑的；LightGBM 排序模型用 22 個特徵，每月只用已知結果的過去資料重新訓練。2026/12/07 另外加上兩個改良版：「三因子＋空頭防守」（調整日加權指數在 200 日線之下就不加減碼）、「LightGBM×三因子混合＋防守」（5 個 LightGBM 平均與三因子各半）。2026/12/07 之後的調整列為「上線後」。</li>
             <li><b>限制</b>：樣本約一年、候選池每天約 50 檔，因子之間高度相關（市值和法人成交規模幾乎是同一件事）。2026/12/04 之後的選股另外統計成「上線後」，那才是真正沒看過的驗證，需要累積幾個月。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 精選名單（獨立資料 select.json） ================= -->
+    <section id="tab-select" class="tab" hidden>
+      <div class="section-head"><h1>精選名單 <span id="seAsof" class="muted"></span></h1></div>
+      <div class="note warn small">⚠️ 這是<b>追蹤中的實驗名單</b>，還沒有證明能穩定獲利，<b>不是投資建議</b>。綜合推薦等現有報告都沒有改動。</div>
+      <div id="sePending" class="card" hidden></div>
+      <div id="seBody">
+        <div id="seMkt" class="note"></div>
+        <div class="card">
+          <div class="card-head"><h2 id="seTodayTitle">最新名單</h2><span class="muted small" id="seTodayNote"></span></div>
+          <div id="seToday" class="tbl-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>跟綜合推薦比：上線後成績</h2><span class="muted small" id="seLiveNote"></span></div>
+          <div id="seLive" class="tbl-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>跟綜合推薦比：上線前回測</h2><span class="muted small" id="seBtNote"></span></div>
+          <div id="seBt" class="tbl-wrap"></div>
+          <p class="muted small">訊號隔天收盤買進，報酬都已扣來回成本 0.585%。三份名單只比同樣的日子，每天權重相同。<b>回測偏樂觀</b>，因為篩選規則是看過這段資料才訂的，要以上線後成績為準。</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>近期名單與後續表現</h2><span class="muted small" id="seHistNote"></span></div>
+          <div id="seHist" class="tbl-wrap"></div>
+        </div>
+        <div class="card method small">
+          <h2>怎麼選出來的</h2>
+          <ul>
+            <li><b>候選</b>：當天被任一份台股報告點名。只被列為「偏空」「未標方向」或「反轉候選（風險）」的不算，其中「未標方向」常常其實是法人大賣超。</li>
+            <li><b>大型股</b>：近 20 日法人買賣金額在全市場排前 10%。</li>
+            <li><b>成交金額</b>：近 20 日平均每天 1 億元以上。這項資料從 2026/11/2 才有，更早的回測沒套用。</li>
+            <li><b>排序</b>：法人成交規模、市值、近 3 個月營收年增，三項在候選中的百分位平均就是分數，取前 8 檔。候選不足時寧可少列。</li>
+            <li><b>大盤</b>：加權指數在 20 日均線之上才列為「精選」；在均線之下改列「觀察」，不建議進場，成績分開計算。</li>
+            <li><b>名單凍結</b>：隔天收盤價出現後，當天名單就不再更動，之後只補上報酬。</li>
+            <li><b>限制</b>：回測只有約一年，期間大型股特別強；名單偏向大型權值股，同一檔會連續多天入選，所以有效樣本比筆數少很多。</li>
           </ul>
         </div>
       </div>

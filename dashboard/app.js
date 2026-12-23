@@ -1353,7 +1353,7 @@
     const late = Object.keys(name).filter((k) => !ck[k] || ck[k] < `${fmtD(M.last)} 18:00`);
     const list = (M.disposed || []).map(([c, end]) => `${stkLink(c)}（處置到 ${fmtD(end)}）`).join('、');
     return (list ? `<b>處置中，已排除</b>：${list}。` : late.length ? '' : '這一天的點名中沒有處置股。')
-      + (late.length ? ` <b class="down">⚠️ ${late.map((k) => `${name[k]}處置公告${ck[k] ? `只更新到 ${ck[k]}` : '還沒有資料'}`).join('、')}</b>，名單可能還有剛被處置的股票，買進前請自行確認。` : '');
+      + (late.length ? ` <b>⚠️ ${late.map((k) => `${name[k]}處置公告${ck[k] ? `只更新到 ${ck[k]}` : '還沒有資料'}`).join('、')}</b>，名單可能還有剛被處置的股票，買進前請自行確認。` : '');
   }
   // 精選／綜合推薦／綜合推薦主攻並排，大盤在均線上、下分開；完全沒有成績時回傳空字串
   function seCompare(R) {

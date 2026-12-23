@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""起漲訊號：盤整後放量突破的股票，每天列名單並追蹤上線後的實際表現。
+"""起漲訊號：盤整後放量突破、跌深反彈兩份名單，每天列出並追蹤上線後的實際表現。
 
 跟其他報告、回測完全分開，只輸出 dashboard/data/breakout.json，不影響任何現有名單。
 
-條件（每個交易日收盤後判斷，股票池 = 當天市值前 400 大）
+盤整突破的條件（每個交易日收盤後判斷，股票池 = 當天市值前 400 大）
   1. 盤整：近 5 日內，20 日布林帶寬曾落在自己近 120 日最窄的 30%
   2. 突破：收盤價高於前 60 個交易日的最高收盤價
   3. 放量：成交量 ≥ 前 20 日均量的 1.5 倍
   4. 60 日均線向上、收盤在均線之上，且近 20 日漲幅 < 15%
+跌深反彈的條件（同一個股票池，獨立列在輸出的 rebound，只追蹤）
+  1. 跌深：近 15 日最低收盤價比 60 日最高收盤價低 25% 以上，且它就是 60 日最低價
+  2. 反彈：當天漲 5% 以上
+  成交量達前 20 日均量 3 倍只做標記，不是入選條件（回測中有沒有爆量差異不大）
+
 另外標記（不影響入選）：
   - 近 5 個交易日被哪些報告點名過（回測中「籌碼點名＋突破」表現最好）
   - 訊號日加權指數是否在 60 日均線之上
@@ -41,6 +46,8 @@ VOL_MULT, VOL_N, VOL_MIN = 1.5, 20, 15
 MAX_RUN20 = 0.15
 MAX_JUMP = 0.11           # 單日變動超過漲跌幅限制 = 減資、分割或新上市，價格不連續就不判斷
 PICK_LOOK = 5
+RB_START_DATE = "20261224"   # 跌深反彈的上線日
+RB_DROP, RB_LOW_LOOK, RB_RISE, RB_VOL = 0.25, 15, 0.05, 3.0
 HS = (5, 10, 20)
 COST = V1.COST["tw"]
 r4 = V1.r4
@@ -78,6 +85,10 @@ def signal_frames(px: V1.Prices, vol: dict):
     jump = r1.abs().rolling(BREAK_N).max() > MAX_JUMP
     F["ok"] = (F["uni"] & raw.notna() & ~jump & (F["bwp"] <= SQUEEZE_PCT) & (C > F["hi"]) & (F["vr"] >= VOL_MULT)
                & (C > ma) & (ma > ma.shift(5)) & (F["r20"] < MAX_RUN20))
+    hi60, lo60, lo15 = C.rolling(BREAK_N).max(), C.rolling(BREAK_N).min(), C.rolling(RB_LOW_LOOK).min()
+    F["dd"] = lo15 / hi60 - 1
+    F["up_low"] = C / lo15 - 1
+    F["rb"] = F["uni"] & raw.notna() & ~jump & (F["dd"] <= -RB_DROP) & (lo15 <= lo60) & (r1 >= RB_RISE)
     # 均量不足 VOL_MIN 天的日子無法判斷，不列入
     F["days"] = [d for d in C.index if F["vr"].loc[d].notna().sum() >= UNI_N]
     return F
@@ -119,14 +130,36 @@ def outcome(px, F, s):
         s["now"] = {"n": j - e, "ret": r4(a[j] / a[e] - 1), "max": r4(np.nanmax(a[e:j + 1]) / a[e] - 1)}
 
 
-def stats(sigs):
+def stats(sigs, by_day=False):
+    """by_day：同一天的訊號先平均、每天權重相同，避免大跌後一天上百檔的日子主導結果。"""
     out = {"n": len(sigs), "by_h": {}}
     for h in HS:
-        v = [s["perf"][str(h)] for s in sigs if str(h) in s["perf"]]
-        out["by_h"][str(h)] = {"n": len(v), **({
-            "net": r4(np.mean([x["net"] for x in v])), "win": r4(np.mean([x["net"] > 0 for x in v]), 3),
-            "pool": r4(np.mean([x["pool"] for x in v])), "tx": r4(np.mean([x["tx"] for x in v]))} if v else {})}
+        v = pd.DataFrame([{"d": s["d"], "win": s["perf"][str(h)]["net"] > 0, **s["perf"][str(h)]} for s in sigs if str(h) in s["perf"]])
+        r = {"n": len(v)}
+        if len(v):
+            m = (v.groupby("d").mean() if by_day else v.drop(columns="d")).mean()
+            r.update(net=r4(m["net"]), win=r4(m["win"], 3), pool=r4(m["pool"]), tx=r4(m["tx"]))
+        out["by_h"][str(h)] = r
     return out
+
+
+def collect(px, F, days, hit, prev, make):
+    """一份名單：隔天收盤價已出現的日子沿用舊名單（凍結），其餘重算，再補上報酬。回傳 (訊號, 已判斷的日子)。"""
+    old = {}
+    for s in (prev or {}).get("signals", []):
+        old.setdefault(s["d"], []).append(s)
+    done = set((prev or {}).get("days", []))
+    sigs = []
+    for d in days:
+        if d in done and px.idx[d] + 1 < px.N:
+            sigs += old.get(d, [])
+        else:
+            sigs += [make(d, c) for c in hit.columns[hit.loc[d]]]
+    # 已凍結但這次資料缺漏的日子也要保留
+    sigs += [s for d in sorted(done - set(days)) if d in px.idx for s in old.get(d, [])]
+    for s in sigs:
+        outcome(px, F, s)
+    return sigs, sorted(done | set(days))
 
 
 def build(reports_dir: Path, data: Path, extra: Path, prev: dict | None):
@@ -143,38 +176,36 @@ def build(reports_dir: Path, data: Path, extra: Path, prev: dict | None):
     bench = pd.Series(px.bench, index=px.dates)
     bma = bench.rolling(MA_N).mean()
 
-    old = {}
-    for s in (prev or {}).get("signals", []):
-        old.setdefault(s["d"], []).append(s)
-    done = set((prev or {}).get("days", []))
-    sigs = []
-    for d in days:
-        t = px.idx[d]
-        if d in done and t + 1 < px.N:      # 隔天收盤價已出現：名單凍結
-            sigs += old.get(d, [])
-            continue
-        for c in F["ok"].columns[F["ok"].loc[d]]:
-            who = {}
-            for k, name, sub in by_code.get(c, []):
-                if t - PICK_LOOK < k <= t:
-                    who[name] = sub         # 同一份報告只留最近一次的分組
-            sigs.append({"d": d, "c": c, "p": r4(F["close"].at[d, c], 2), "r1": r4(F["r1"].at[d, c]),
-                         "r20": r4(F["r20"].at[d, c]), "vr": r4(F["vr"].at[d, c], 2), "bwp": r4(F["bwp"].at[d, c], 3),
-                         "by": sorted(who.items()), "up": bool(bench[d] > bma[d])})
-    # 已凍結但這次資料缺漏的日子也要保留
-    sigs += [s for d in sorted(done - set(days)) if d in px.idx for s in old.get(d, [])]
-    for s in sigs:
-        outcome(px, F, s)
-    sigs.sort(key=lambda s: (s["d"], bool(s["by"]), s["vr"]), reverse=True)
+    def make(d, c, extra_fields):
+        t, who = px.idx[d], {}
+        for k, name, sub in by_code.get(c, []):
+            if t - PICK_LOOK < k <= t:
+                who[name] = sub             # 同一份報告只留最近一次的分組
+        return {"d": d, "c": c, "p": r4(F["close"].at[d, c], 2), "r1": r4(F["r1"].at[d, c]), "vr": r4(F["vr"].at[d, c], 2),
+                **{k: r4(F[k].at[d, c], n) for k, n in extra_fields.items()},
+                "by": sorted(who.items()), "up": bool(bench[d] > bma[d])}
+
+    sigs, done = collect(px, F, days, F["ok"], prev, lambda d, c: make(d, c, {"r20": 4, "bwp": 3}))
+    rb, rb_done = collect(px, F, days, F["rb"], (prev or {}).get("rebound"), lambda d, c: make(d, c, {"dd": 4, "up_low": 4}))
+    sigs.sort(key=lambda s: (s["d"], bool(s["by"]), s["vr"] or 0), reverse=True)
+    rb.sort(key=lambda s: (s["d"], s["vr"] or 0), reverse=True)
     live = [s for s in sigs if s["d"] >= START_DATE]
+    rb_live = [s for s in rb if s["d"] >= RB_START_DATE]
+    big = [s for s in rb_live if (s["vr"] or 0) >= RB_VOL]
     last = days[-1]
     return {
         "meta": {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "last": last, "price_to": px.dates[-1],
                  "start": START_DATE, "uni_n": UNI_N, "cost": COST,
                  "tx": r4(bench[last], 2), "tx_ma": r4(bma[last], 2), "mkt_up": bool(bench[last] > bma[last])},
-        "days": sorted(done | set(days)),
+        "days": done,
         "live": {"all": stats(live), "picked": stats([s for s in live if s["by"]]), "other": stats([s for s in live if not s["by"]])},
         "signals": sigs,
+        "rebound": {
+            "start": RB_START_DATE, "vol": RB_VOL, "days": rb_done,
+            "live": {"all": stats(rb_live, True), "big": stats(big, True),
+                     "other": stats([s for s in rb_live if (s["vr"] or 0) < RB_VOL], True)},
+            "signals": rb,
+        },
     }
 
 
@@ -189,7 +220,9 @@ def main():
     res = build(a.reports, a.data, a.extra, prev)
     out.write_text(json.dumps(res, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     today = [s for s in res["signals"] if s["d"] == res["meta"]["last"]]
-    log(f"✅ {out}：{len(res['days'])} 天、{len(res['signals'])} 筆訊號，最新 {res['meta']['last']} 有 {len(today)} 檔")
+    rb = [s for s in res["rebound"]["signals"] if s["d"] == res["meta"]["last"]]
+    log(f"✅ {out}：{len(res['days'])} 天、突破 {len(res['signals'])} 筆、跌深反彈 {len(res['rebound']['signals'])} 筆，"
+        f"最新 {res['meta']['last']} 突破 {len(today)} 檔、跌深反彈 {len(rb)} 檔")
 
 
 if __name__ == "__main__":

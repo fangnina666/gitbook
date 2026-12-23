@@ -66,10 +66,28 @@
           <button data-n="22">1 月</button><button data-n="66" class="on">3 月</button><button data-n="132">6 月</button><button data-n="0">全部</button>
         </div>
       </div>
+      <div class="sum-head">
+        <h2>三大法人買賣超 <span id="sumInstDate" class="datetag"></span></h2>
+        <div class="seg small" id="sumMk"><button data-k="all" class="on">上市＋上櫃</button><button data-k="tw">上市</button><button data-k="otc">上櫃</button></div>
+      </div>
       <div class="kpis" id="ovKpis"></div>
+      <div id="sumMargin" hidden>
+        <div class="sum-head"><h2>融資融券 <span id="sumMgDate" class="datetag"></span></h2></div>
+        <div class="kpis" id="mgKpis"></div>
+      </div>
       <div class="card">
-        <div class="card-head"><h2>加權指數與三大法人每日買賣超</h2><span class="muted small">單位：億元（買賣超股數 × 當日收盤價）</span></div>
+        <div class="card-head"><h2>加權指數與三大法人每日買賣超</h2><span class="muted small" id="flowNote"></span></div>
         <div id="chMarket" class="chart tall"></div>
+      </div>
+      <div class="grid2" id="mgCharts" hidden>
+        <div class="card">
+          <div class="card-head"><h2>融資餘額與每日增減</h2><span class="muted small">億元</span></div>
+          <div id="chMargin" class="chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>融券餘額與每日增減</h2><span class="muted small">萬張</span></div>
+          <div id="chShort" class="chart"></div>
+        </div>
       </div>
       <div class="grid2">
         <div class="card">
@@ -77,14 +95,14 @@
           <div id="chCum" class="chart"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>產業資金流向</h2>
+          <div class="card-head"><h2>產業資金流向 <span class="datetag px-date"></span></h2>
             <div class="seg small" id="indDays"><button data-n="1">1 日</button><button data-n="5" class="on">5 日</button><button data-n="20">20 日</button></div>
           </div>
           <div id="chInd" class="chart"></div>
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><h2>買賣超排行</h2>
+        <div class="card-head"><h2>買賣超排行 <span class="datetag px-date"></span></h2>
           <div class="ctrls">
             <div class="seg small" id="rankWho"><button data-k="f" class="on">外資</button><button data-k="i">投信</button><button data-k="d">自營</button><button data-k="t">三大合計</button></div>
             <div class="seg small" id="rankDays"><button data-n="1" class="on">當日</button><button data-n="5">5 日</button><button data-n="20">20 日</button></div>
@@ -97,7 +115,7 @@
       </div>
       <div class="grid2">
         <div class="card">
-          <div class="card-head"><h2>連續買超天數排行</h2>
+          <div class="card-head"><h2>連續買超天數排行 <span class="datetag px-date"></span></h2>
             <div class="seg small" id="streakWho"><button data-k="i" class="on">投信</button><button data-k="f">外資</button><button data-k="t">三大合計</button></div>
           </div>
           <div id="streakTbl" class="tbl-wrap"></div>
@@ -140,6 +158,19 @@
         <div class="card">
           <div class="card-head"><h2>近 20 個交易日</h2></div>
           <div id="stDaily" class="tbl-wrap"></div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <div class="card-head"><h2>大戶持股</h2><span class="muted small" id="stHoldNote"></span></div>
+          <div class="kpis tight" id="stHoldKpis"></div>
+          <div id="chHold" class="chart short" hidden></div>
+          <p class="muted small" id="stHoldFoot"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>季財報</h2><span class="muted small" id="stFinNote"></span></div>
+          <div id="stFin" class="tbl-wrap"></div>
+          <p class="muted small">單季數字由公司公布的年初累計數相減得出；EPS 相減是近似值，期間股本變動時會有小差距。去年同季虧損時不計算年增率。</p>
         </div>
       </div>
     </section>
@@ -392,6 +423,7 @@
         <div class="card">
           <div class="card-head"><h2 id="seTodayTitle">最新名單</h2><span class="muted small" id="seTodayNote"></span></div>
           <div id="seToday" class="tbl-wrap"></div>
+          <p class="muted small" id="seDisp"></p>
         </div>
         <div class="card">
           <div class="card-head"><h2>跟綜合推薦比：上線後成績</h2><span class="muted small" id="seLiveNote"></span></div>
@@ -418,6 +450,7 @@
             <li><b>候選</b>：當天被任一份台股報告點名。只被列為「偏空」「未標方向」或「反轉候選（風險）」的不算，其中「未標方向」常常其實是法人大賣超。</li>
             <li><b>大型股</b>：近 20 日法人買賣金額在全市場排前 10%。</li>
             <li><b>成交金額</b>：近 20 日平均每天 1 億元以上。這項資料從 2026/11/2 才有，更早的回測沒套用。</li>
+            <li><b>處置股</b>：下一個交易日還在處置期間的不選，因為改成分盤撮合，不好買賣。資料來自證交所與櫃買中心公告，只用當天已公布的。</li>
             <li><b>排序</b>：法人成交規模、市值、近 3 個月營收年增，三項在候選中的百分位平均就是分數，取前 8 檔。候選不足時寧可少列。</li>
             <li><b>大盤</b>：加權指數在 20 日均線之上才列為「精選」；在均線之下改列「觀察」，不建議進場，成績分開計算。</li>
             <li><b>出場</b>：最多抱 20 個交易日。收盤價比進場價低 15% 以上，就在下一個交易日收盤賣出，所以實際虧損可能超過 15%。不設停利，因為回測中停利會太早賣掉大漲的股票。股價沒有還原股息，除息日可能誤觸停損。</li>

@@ -80,7 +80,7 @@ a { color: var(--sb-accent); text-decoration: none; }
 .brand .title { color: var(--sb-accent); }
 .tabs { display: flex; gap: 4px; flex: 1; justify-content: center; }
 .tabs a {
-  padding: 6px 14px; border-radius: 999px; color: var(--sb-text-2); font-weight: 600;
+  padding: 6px clamp(6px, .75vw, 14px); border-radius: 999px; color: var(--sb-text-2); font-weight: 600; white-space: nowrap;
 }
 .tabs a:hover { background: var(--sb-surface-2); color: var(--sb-text); }
 .tabs a.on { background: var(--sb-accent-soft); color: var(--sb-accent); }
@@ -124,6 +124,12 @@ h3 { font-size: .92rem; margin: 0 0 8px; }
 @media (min-width: 861px) { .kpi .v { white-space: nowrap; font-size: clamp(1.1rem, 1.6vw, 1.45rem); } }
 .kpi .v.up { color: var(--sb-up); } .kpi .v.down { color: var(--sb-down); }
 .kpi .s { font-size: 12px; color: var(--sb-text-2); }
+
+@media (max-width: 1240px) { .right #updated { display: none; } }  /* 分頁變多，窄一點的螢幕先讓位給分頁 */
+
+/* ---------- 大盤籌碼概況 ---------- */
+.sum-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+.datetag { font-size: 12.5px; font-weight: 500; color: var(--sb-text-2); margin-left: 4px; }
 
 /* ---------- 按鈕／分段 ---------- */
 .seg { display: inline-flex; background: var(--sb-surface-2); border: 1px solid var(--sb-border); border-radius: 999px; padding: 2px; }

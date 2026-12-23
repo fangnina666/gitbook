@@ -1314,6 +1314,53 @@
     $('v2TodayFoot').innerHTML = `分數 = 目前採用因子在這一期名單裡百分位的平均，再換成名單內百分位（100 = 最看好）。目前大盤${D.meta.mkt_up_now ? '在 20 日均線之上' : '<b class="down">在 20 日均線之下</b>'}。報告分組含「偏空」「反轉候選（風險）」等，請一併看標籤。<b>不是買賣訊號</b>。`;
   }
 
+  // ================================================================ 精選名單（獨立資料 select.json）
+  async function renderSelect() {
+    if (!S.sel) {
+      try { S.sel = await getJSON('select.json'); }
+      catch (e) { $('seBody').hidden = true; $('sePending').hidden = false; $('sePending').innerHTML = '<div class="empty">精選名單還沒產生（select.json）。排程跑過一次後就會出現。</div>'; return; }
+    }
+    const D = S.sel, M = D.meta;
+    $('seAsof').textContent = `資料至 ${fmtD(M.last)}`;
+    $('seMkt').className = 'note' + (M.mkt_up ? '' : ' warn');
+    $('seMkt').innerHTML = `加權指數 ${fmt(M.tx)}，20 日均線 ${fmt(M.tx_ma)}：` + (M.mkt_up ? '<b>大盤在均線之上</b>，下面是精選名單。' : '<b>⚠️ 大盤在均線之下，今天沒有精選</b>。下面只是觀察名單，不建議進場。');
+    const today = D.signals.filter((x) => x.d === M.last);
+    $('seTodayTitle').textContent = M.mkt_up ? '最新精選' : '最新觀察名單';
+    $('seTodayNote').textContent = `${fmtD(M.last)} 收盤後 · 從 ${M.n_all} 檔點名中選出 ${today.length} 檔` + (M.missing.length ? ` · 還沒收到：${M.missing.map((r) => M.reports[r]).join('、')}，名單可能再變` : '');
+    const tags = (x) => x.by.map(([r, sub]) => `<span class="rtag">${esc(M.reports[r] || r)}・${esc(sub)}</span>`).join('');
+    const cols = [
+      { h: '名次', v: (x) => x.rk },
+      { h: '股票', l: true, v: (x) => stkLink(x.c) },
+      { h: '產業', l: true, v: (x) => esc(indOf(x.c) || '—') },
+      { h: '分數', v: (x) => x.score },
+      { h: '收盤', v: (x) => fmt(x.p, 2) },
+      { h: '近 20 日漲幅', v: (x) => pct(x.r20, 1), cls: (x) => cls(x.r20) },
+      { h: '日均成交', v: (x) => isNum(x.turn) ? `${fmt(x.turn, 1)} 億` : '—' },
+      { h: '營收年增', v: (x) => isNum(x.rev) ? `${x.rev > 0 ? '+' : ''}${fmt(x.rev, 0)}%${x.rev >= 300 ? ' 以上' : ''}` : '—', cls: (x) => cls(x.rev) },
+      { h: '當天報告點名', l: true, cls: () => 'wrap', v: tags },
+    ];
+    $('seToday').innerHTML = table(cols, today, { empty: '這一天沒有股票通過全部條件' });
+    $('seLiveNote').textContent = `${fmtD(M.start)} 起的名單`;
+    $('seLive').innerHTML = seCompare(D.live) || '<div class="empty">上線後的名單最快要 5 個交易日才有成績，累積中</div>';
+    $('seBtNote').textContent = `${fmtD(M.bt_from)}～${fmtD(M.start)} 之前`;
+    $('seBt').innerHTML = seCompare(D.backtest) || '<div class="empty">沒有資料</div>';
+    boHist('se', D.signals, M.start, [cols[1], cols[3], cols[8]]);
+  }
+  // 精選／綜合推薦／綜合推薦主攻並排，大盤在均線上、下分開；完全沒有成績時回傳空字串
+  function seCompare(R) {
+    const names = { up: { sel: '精選名單', reco: '綜合推薦（全部）', main: '綜合推薦（只看主攻）' }, down: { sel: '觀察名單', reco: '綜合推薦（全部）', main: '綜合推薦（只看主攻）' } };
+    const rows = ['up', 'down'].filter((u) => R[u].sel['5'].days).flatMap((u) => ['sel', 'reco', 'main'].map((k) => ({ u, k, r: R[u][k] })));
+    if (!rows.length) return '';
+    return table([
+      { h: '大盤', l: true, v: (x) => x.u === 'up' ? '均線上' : '均線下' },
+      { h: '名單', l: true, v: (x) => x.k === 'sel' ? `<b>${names[x.u][x.k]}</b>` : names[x.u][x.k] },
+      ...['5', '10', '20'].flatMap((h) => [
+        { h: `${h} 日報酬`, v: (x) => x.r[h].days ? `${pct(x.r[h].net, 1)} <span class="muted small">勝率 ${(x.r[h].win * 100).toFixed(0)}%・${x.r[h].days} 天</span>` : '<span class="muted small">累積中</span>', cls: (x) => cls(x.r[h].net) },
+        { h: `${h} 日對大盤`, v: (x) => pct(x.r[h].tx, 1), cls: (x) => cls(x.r[h].tx) },
+      ]),
+    ], rows);
+  }
+
   // ================================================================ 起漲訊號（獨立資料 breakout.json）
   async function renderBreakout() {
     if (!S.bo) {
@@ -1669,7 +1716,7 @@
   function route() {
     const h = location.hash.replace(/^#/, '') || 'overview';
     const [tab, arg] = h.split('/');
-    const t = ['overview', 'stock', 'backtest', 'reports', 'v2', 'breakout', 'industry'].includes(tab) ? tab : 'overview';
+    const t = ['overview', 'select', 'stock', 'backtest', 'reports', 'v2', 'breakout', 'industry'].includes(tab) ? tab : 'overview';
     document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + t));
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === t));
     if (t === 'overview' && current !== 'overview') renderOverview();
@@ -1677,6 +1724,7 @@
     if (t === 'backtest' && !bt.ran) { bt.ran = true; runBacktest(); }
     if (t === 'reports') renderReports().then(() => Object.values(charts).forEach((c) => c.resize()));
     if (t === 'v2') renderV2().then(() => Object.values(charts).forEach((c) => c.resize()));
+    if (t === 'select') renderSelect();
     if (t === 'breakout') renderBreakout();
     if (t === 'industry') renderIndustry().then(() => Object.values(charts).forEach((c) => c.resize()));
     current = t;
@@ -1698,6 +1746,7 @@
     if (current === 'backtest' && bt.ran) runBacktest();
     if (current === 'reports') renderReports();
     if (current === 'v2') renderV2();
+    if (current === 'select') renderSelect();
     if (current === 'breakout') renderBreakout();
     if (current === 'industry') renderIndustry();
   }

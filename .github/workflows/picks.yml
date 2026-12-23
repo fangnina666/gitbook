@@ -13,6 +13,8 @@ on:
       - 'dashboard/build/report_parsers.py'
       - 'dashboard/build/build_industry.py'
       - 'dashboard/build/industry_chains.py'
+      - 'dashboard/build/build_rotation.py'
+      - 'dashboard/build/industry_groups.py'
       - '.github/workflows/picks.yml'
   schedule:
     - cron: '50 22 * * *'     # 台灣 06:50 備援（美股收盤後、早上報告上線前）
@@ -35,12 +37,26 @@ jobs:
           token: ${{ secrets.token }}
           ref: main   # 排隊的那一輪改拿最新的 main，不拿觸發時的舊版本
 
+      - name: Checkout stock_legal_info（產業輪動用：成交金額、發行股數、產業別）
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/daily/price/
+            /data/extra/industry.parquet
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Install
-        run: pip install -q numpy pandas yfinance
+        run: pip install -q numpy pandas pyarrow yfinance
 
       - name: Build picks.json
         run: python dashboard/build/build_picks.py --fetch-us
@@ -48,11 +64,14 @@ jobs:
       - name: Build industry.json（產業鏈頁面；補抓產業鏈用到的美股）
         run: python dashboard/build/build_industry.py --fetch-us || echo "::warning::industry.json 產生失敗"
 
+      - name: Build rotation.json（產業輪動；失敗時保留上一版）
+        run: python dashboard/build/build_rotation.py --extra _src/stock_legal_info/data/extra || echo "::warning::rotation.json 產生失敗"
+
       - name: Commit and push
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add dashboard/data/picks.json dashboard/data/picks_hist.json dashboard/data/raw/us dashboard/data/industry.json
+          git add dashboard/data/picks.json dashboard/data/picks_hist.json dashboard/data/raw/us dashboard/data/industry.json dashboard/data/rotation.json
           if git diff --staged --quiet; then
             echo "No changes"; exit 0
           fi

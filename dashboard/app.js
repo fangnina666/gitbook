@@ -1812,6 +1812,196 @@
     $('inInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   }
 
+  // ================================================================ 產業輪動（rotation.json，build/build_rotation.py）
+  const rot = { mk: 'tw', sel: { tw: null, us: null }, sortK: 2, sortDir: -1 };
+  const ST_CLS = ['st0', 'st1', 'st2', 'st3', 'st4', 'st5'];
+  const stTag = (k) => `<span class="rot-st ${ST_CLS[k]}">${esc(S.rot.states[k])}</span>`;
+  const rotG = (n) => S.rot[rot.mk].groups.find((g) => g.n === n);
+  const pt = (x) => isNum(x) ? (x > 0 ? '+' : '') + x : '—';
+  const warm = () => css('--sb-up'), cool = () => css('--sb-accent');
+
+  async function renderRotation(name) {
+    if (!S.rot) {
+      try { S.rot = await getJSON('rotation.json'); }
+      catch (e) { $('rotBody').hidden = true; $('rotPending').hidden = false; $('rotPending').innerHTML = '<div class="empty">產業輪動資料還沒產生（rotation.json）。排程跑過一次後就會出現。</div>'; return; }
+      if (!S.rot.us) $('rotMk').hidden = true;
+    }
+    if (name) {
+      const m = ['tw', 'us'].find((k) => S.rot[k] && S.rot[k].groups.some((g) => g.n === name));
+      if (m) { rot.mk = m; rot.sel[m] = name; }
+    }
+    $('rotMk').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === rot.mk));
+    const D = S.rot[rot.mk], tw = rot.mk === 'tw';
+    D.groups.sort((a, b) => b.q - a.q);
+    if (!rot.sel[rot.mk]) rot.sel[rot.mk] = D.groups[0].n;
+    const late = tw && D.flow_asof !== D.asof ? `，法人至 ${fmtDs(D.flow_asof)}` : '';
+    $('inAsof').textContent = `資料至 ${fmtD(D.asof)}${late}`;
+    $('rotUsNote').hidden = tw;
+    safe('rotCards', renderRotCards);
+    safe('chRotMap', renderRotMap);
+    safe('rotDetail', renderRotDetail);
+    safe('chRotHeat', renderRotHeat);
+    safe('rotTable', renderRotTable);
+    safe('rotBt', renderRotBt);
+  }
+
+  function renderRotCards() {
+    const G = S.rot[rot.mk].groups, by = (f, d) => [...G].sort((a, b) => (f(b) - f(a)) * d);
+    const li = (g, v, c) => `<button class="rot-li" data-g="${esc(g.n)}"><span>${esc(g.n)}</span><b class="${c}">${v}</b></button>`;
+    const box = (t, sub, rows) => `<div class="card rot-card"><h2>${t}</h2><p class="muted small">${sub}</p>${rows.join('') || '<div class="muted small">目前沒有</div>'}</div>`;
+    const chg = (g) => `${pt(g.dq)}`;
+    $('rotCards').innerHTML =
+      box('目前最強', '強度分 0～100', G.slice(0, 5).map((g) => li(g, g.q, ''))) +
+      box('正在轉強', '強度分在前段，且 20 日內升最多', by((g) => g.dq, 1).filter((g) => g.st === 1).slice(0, 5).map((g) => li(g, chg(g), 'up'))) +
+      box('正在轉弱', '20 日內強度分掉最多', by((g) => g.dq, -1).filter((g) => g.dq < -10).slice(0, 5).map((g) => li(g, chg(g), 'down'))) +
+      box('低檔反彈', rot.mk === 'tw' ? '分數回升但仍在後段，過去多半續弱' : '分數回升但仍在後段', by((g) => g.dq, 1).filter((g) => g.st === 4).slice(0, 5).map((g) => li(g, chg(g), 'up')));
+  }
+
+  function renderRotMap() {
+    const b = base(), D = S.rot[rot.mk], sel = rotG(rot.sel[rot.mk]), phone = window.innerWidth <= 860;
+    const col = (g) => (g.st <= 2 ? warm() : g.st === 3 ? css('--s-bench') : cool());
+    const mark = (axis, v) => ({ [axis]: v, lineStyle: { color: b.text2, type: 'dashed', width: 1, opacity: .55 }, label: { show: false } });
+    const c = chart('chRotMap');
+    c.setOption({
+      textStyle: b.textStyle, animation: false,
+      tooltip: Object.assign({}, b.tooltip, { trigger: 'item', formatter: (p) => { const g = rotG(p.data.g); return g ? `<b>${esc(g.n)}</b>　${esc(S.rot.states[g.st])}<br>強度分 ${g.q}・20 日變化 ${pt(g.dq)}<br>20 日漲跌 ${pct(g.r[20], 1)}・60 日 ${pct(g.r[60], 1)}` : ''; } }),
+      grid: { left: 44, right: 16, top: 26, bottom: 42 },
+      xAxis: { type: 'value', min: 0, max: 104, interval: 20, name: '強度分（越右越強）', nameLocation: 'middle', nameGap: 26, nameTextStyle: { color: b.text2 }, axisLine: b.axisLine, axisLabel: { color: b.text2, formatter: (v) => (v > 100 ? '' : v) }, splitLine: { show: false } },
+      yAxis: Object.assign(yVal(b, 0, { scale: false }), { name: '20 日變化（越上升越快）' }),
+      series: [
+        { type: 'line', data: sel.trail.map((x) => ({ value: x, g: sel.n })), symbol: 'circle', symbolSize: 5, lineStyle: { width: 2, color: b.text }, itemStyle: { color: b.text }, z: 3 },
+        { type: 'scatter', z: 4, symbolSize: (v, p) => (p.data.g === sel.n ? 17 : 11),
+          data: D.groups.map((g) => ({ value: [g.q, g.dq], g: g.n, itemStyle: { color: col(g), borderColor: css('--sb-surface'), borderWidth: 2 }, label: { show: g.n === sel.n || (phone ? g.q > 85 || Math.abs(g.dq) > 45 : rot.mk === 'us' || g.st !== 3 && (g.q > 60 || g.st === 4 || Math.abs(g.dq) >= 20)), fontWeight: g.n === sel.n ? 700 : 400 } })),
+          label: { show: true, position: 'top', color: b.text, fontSize: 11, formatter: (p) => p.data.g },
+          labelLayout: { hideOverlap: true },
+          markLine: { silent: true, symbol: 'none', data: [mark('xAxis', 60), mark('xAxis', 40), mark('yAxis', 0)] } },
+      ],
+    }, true);
+    c.off('click'); c.on('click', (p) => { if (p.data && p.data.g) rotSelect(p.data.g); });
+  }
+
+  function renderRotDetail() {
+    const D = S.rot[rot.mk], g = rotG(rot.sel[rot.mk]), tw = rot.mk === 'tw';
+    const bar = (lab, v, note) => `<div class="rot-bar"><span>${lab}</span><i><u style="width:${v || 0}%"></u></i><b>${isNum(v) ? v : '—'}</b><em>${note}</em></div>`;
+    if (charts.chRotLine) { charts.chRotLine.dispose(); delete charts.chRotLine; }
+    $('rotDetail').innerHTML = `
+      <div class="card-head"><h2>${esc(g.n)} ${stTag(g.st)}</h2><span class="muted small">${g.since >= 130 ? '超過半年' : `連續 ${g.since} 個交易日`}</span></div>
+      <p class="rot-sum">強度分 <b>${g.q}</b>，5 日變化 <b class="${cls(g.dq5)}">${pt(g.dq5)}</b>、20 日變化 <b class="${cls(g.dq)}">${pt(g.dq)}</b></p>
+      ${tw ? bar('趨勢', g.parts.trend, `20 日 ${pct(g.r[20], 1)}、60 日 ${pct(g.r[60], 1)}`) + bar('法人', g.parts.flow, `20 日 ${sgn(g.f20, 1)} 億`) + bar('營收', g.parts.rev, `年增中位數 ${sgn(g.rev, 1)}%`)
+      : bar('趨勢', g.parts.trend, `20 日 ${pct(g.r[20], 1)}、60 日 ${pct(g.r[60], 1)}`)}
+      <div id="chRotLine" class="chart rot-line"></div>
+      <div id="rotMem" class="tbl-wrap rot-mem"></div>`;
+    const cols = [
+      { h: '個股', l: 1, v: (r) => tw ? stkLink(r[0]) : `<b>${esc(r[0])}</b>` },
+      { h: '5 日', v: (r) => pct(r[2], 1), cls: (r) => cls(r[2]) }, { h: '20 日', v: (r) => pct(r[3], 1), cls: (r) => cls(r[3]) }, { h: '60 日', v: (r) => pct(r[4], 1), cls: (r) => cls(r[4]) },
+    ];
+    if (tw) cols.push({ h: '法人 20 日（億）', v: (r) => sgn(r[5], 1), cls: (r) => cls(r[5]) }, { h: '營收年增', v: (r) => isNum(r[6]) ? sgn(r[6], 0) + '%' : '—', cls: (r) => cls(r[6]) });
+    $('rotMem').innerHTML = table(cols, g.mem);
+    safe('chRotLine', () => {
+      const b = base();
+      chart('chRotLine').setOption({
+        textStyle: b.textStyle, animation: false,
+        tooltip: Object.assign({}, b.tooltip, { valueFormatter: (v) => fmt(v, 1) }),
+        title: { text: '相對全部族群平均的走勢（半年前 = 100，往上代表跑贏）', textStyle: { fontSize: 12, fontWeight: 500, color: b.text2, fontFamily: css('--sb-font') }, left: 0, top: 0 },
+        grid: { left: 4, right: 10, top: 28, bottom: 2, containLabel: true },
+        xAxis: xCat(b, D.dates.map(fmtDs)), yAxis: yVal(b),
+        series: [{ name: g.n, type: 'line', data: g.line, showSymbol: false, lineStyle: { width: 2, color: cool() }, itemStyle: { color: cool() },
+          markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: b.text2, type: 'dashed', opacity: .6 }, data: [{ yAxis: 100 }] } }],
+      }, true);
+    });
+  }
+
+  function renderRotHeat() {
+    const b = base(), D = S.rot[rot.mk], G = [...D.groups].reverse(), phone = window.innerWidth <= 860;
+    const from = phone ? D.weeks.length - 13 : 0, wk = D.weeks.slice(from), data = [];
+    G.forEach((g, y) => g.h.slice(from).forEach((v, x) => { if (isNum(v)) data.push([x, y, v]); }));
+    $('chRotHeat').style.height = `${G.length * 19 + 74}px`;
+    const c = chart('chRotHeat'); c.resize();
+    c.setOption({
+      textStyle: b.textStyle, animation: false,
+      tooltip: Object.assign({}, b.tooltip, { trigger: 'item', formatter: (p) => `<b>${esc(G[p.data[1]].n)}</b><br>${fmtD(wk[p.data[0]])}　強度分 ${p.data[2]}` }),
+      grid: { left: phone ? 122 : 160, right: 8, top: 24, bottom: 42 },
+      xAxis: { type: 'category', data: wk.map(fmtDs), position: 'top', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: b.text2, fontSize: 11, hideOverlap: true } },
+      yAxis: { type: 'category', data: G.map((g) => g.n), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: b.text, fontSize: phone ? 10.5 : 12, interval: 0 }, triggerEvent: true },
+      visualMap: { min: 0, max: 100, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 12, itemHeight: 120, text: ['強', '弱'], textStyle: { color: b.text2 }, inRange: { color: [cool(), css('--sb-surface-2'), warm()] }, calculable: false },
+      series: [{ type: 'heatmap', data, itemStyle: { borderColor: css('--sb-surface'), borderWidth: 1.5, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: b.text, borderWidth: 1.5 } } }],
+    }, true);
+    c.off('click'); c.on('click', (p) => rotSelect(p.componentType === 'yAxis' ? p.value : G[p.data[1]].n, true));
+  }
+
+  function renderRotTable() {
+    const G = [...S.rot[rot.mk].groups], tw = rot.mk === 'tw';
+    const n = (h, f, v, c) => ({ h, v, s: f, cls: c ? (g) => cls(f(g)) : undefined });
+    const cols = [
+      { h: '族群', l: 1, v: (g) => `<a href="#" class="stk rot-pick" data-g="${esc(g.n)}">${esc(g.n)}</a>`, s: (g) => g.n },
+      { h: '狀態', l: 1, v: (g) => stTag(g.st), s: (g) => -g.st },
+      n('強度分', (g) => g.q, (g) => `<b>${g.q}</b>`), n('20 日變化', (g) => g.dq, (g) => pt(g.dq), 1),
+    ];
+    if (tw) cols.push(n('趨勢', (g) => g.parts.trend, (g) => g.parts.trend), n('法人', (g) => g.parts.flow, (g) => g.parts.flow), n('營收', (g) => g.parts.rev, (g) => g.parts.rev));
+    for (const k of [5, 20, 60]) cols.push(n(`${k} 日漲跌`, (g) => g.r[k], (g) => pct(g.r[k], 1), 1));
+    if (tw) cols.push(
+      n('站上季線', (g) => g.br, (g) => isNum(g.br) ? Math.round(g.br * 100) + '%' : '—'),
+      n('法人 20 日（億）', (g) => g.f20, (g) => sgn(g.f20, 0), 1),
+      { h: '成交比重 5 日／60 日', v: (g) => `${(g.sh5 * 100).toFixed(1)}%／${(g.sh60 * 100).toFixed(1)}%`, s: (g) => g.sh5 / g.sh60, cls: (g) => cls(g.sh5 / g.sh60 - 1) },
+      n('營收年增', (g) => g.rev, (g) => isNum(g.rev) ? sgn(g.rev, 0) + '%' : '—', 1));
+    if (!cols[rot.sortK]) rot.sortK = 2;
+    const f = cols[rot.sortK].s;
+    G.sort((a, b) => { const x = f(a), y = f(b); if (!isNum(x) || !isNum(y)) return isNum(y) - isNum(x); return (x > y ? 1 : x < y ? -1 : 0) * rot.sortDir; });
+    $('rotTable').innerHTML = table(cols, G, { sortable: true });
+    $('rotTable').querySelector(`th[data-k="${rot.sortK}"]`).innerHTML += rot.sortDir > 0 ? ' ▲' : ' ▼';
+  }
+
+  function renderRotBt() {
+    const B = S.rot.bt; $('rotBtCard').hidden = !B; if (!B) return;
+    const hit = (x) => `${Math.round(x * 100)}%`;
+    $('rotBtNote').textContent = `${fmtD(B.from)}～${fmtD(B.to)}，${B.n_groups} 個族群、${B.n_stocks} 檔，每 5 個交易日看一次，隔日收盤起算`;
+    $('rotBtSt').innerHTML = table([
+      { h: '當時狀態', l: 1, v: (r) => stTag(r.k) },
+      { h: '之後 20 日', v: (r) => pct(r.a.avg, 1), cls: (r) => cls(r.a.avg) }, { h: '贏平均機率', v: (r) => hit(r.a.win) },
+      { h: '之後 60 日', v: (r) => pct(r.b.avg, 1), cls: (r) => cls(r.b.avg) }, { h: '贏平均機率', v: (r) => hit(r.b.win) },
+    ], S.rot.states.map((_, k) => ({ k, a: B.states[20][k], b: B.states[60][k] })));
+    $('rotBtYr').innerHTML = table([
+      { h: '年', l: 1, v: (r) => r[0] }, { h: '最強 8 族群', v: (r) => pct(r[1], 0), cls: (r) => cls(r[1]) }, { h: '最弱 8 族群', v: (r) => pct(r[2], 0), cls: (r) => cls(r[2]) },
+      { h: '全部族群平均', v: (r) => pct(r[3], 0), cls: (r) => cls(r[3]) }, { h: '加權指數', v: (r) => pct(r[4], 0), cls: (r) => cls(r[4]) },
+    ], B.port.years);
+    const P = B.parts[20], e = B.entry20;
+    $('rotBtTxt').innerHTML = `
+      <li><b>強者續強有用，但不是每次都對</b>：「強勢」族群之後 20 日平均贏 ${pct(B.states[20][0].avg, 1)}，贏平均的機率只有 ${hit(B.states[20][0].win)}，好成績來自少數漲很多的族群。</li>
+      <li><b>低檔反彈多半是陷阱</b>：之後 20 日平均 ${pct(B.states[20][4].avg, 1)}，只有 ${hit(B.states[20][4].win)} 贏平均。</li>
+      <li><b>剛擠進前 8 名的優勢比較小</b>：之後 20 日平均 ${pct(e.new.avg, 1)}，已經待在前 8 名一段時間的是 ${pct(e.old.avg, 1)}。輪動的第一天抓不準，等站穩比較可靠。</li>
+      <li><b>輪動速度</b>：今天的前 8 名，20 個交易日後約 ${hit(B.stay[20])} 還在，60 日後約 ${hit(B.stay[60])}。</li>
+      <li><b>和之後 20 日表現的相關（1 為完全相關）</b>：強度分 ${B.ic[20].ic}、趨勢 ${P.trend.ic}、營收 ${P.rev.ic}、法人 ${P.flow.ic}；只看近 20 日漲幅 ${P.r20.ic}、只看強度分變化 ${P.chg.ic}，後兩者不夠穩定。</li>`;
+  }
+
+  function rotSelect(n, scroll) {
+    if (!rotG(n)) return;
+    rot.sel[rot.mk] = n;
+    safe('chRotMap', renderRotMap); safe('rotDetail', renderRotDetail);
+    history.replaceState(null, '', `#industry/rotation/${encodeURIComponent(n)}`);
+    if (scroll || window.innerWidth <= 860) $('rotDetail').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // 產業分頁：輪動（預設）與產業鏈地圖兩個畫面
+  function renderIndTab() {
+    const [, v, name] = location.hash.replace(/^#/, '').split('/');
+    const chain = !!v && v !== 'rotation';
+    $('rotView').hidden = chain; $('chainView').hidden = !chain; $('chainCtrls').hidden = !chain; $('rotCtrls').hidden = chain;
+    $('inView').querySelectorAll('a').forEach((a) => a.classList.toggle('on', (a.dataset.v === 'chain') === chain));
+    return chain ? renderIndustry() : renderRotation(name && decodeURIComponent(name));
+  }
+
+  function bindRotation() {
+    seg('rotMk', (d) => { rot.mk = d.k; rot.sortK = 2; rot.sortDir = -1; history.replaceState(null, '', '#industry/rotation'); renderRotation(); });
+    $('rotCards').addEventListener('click', (e) => { const b = e.target.closest('.rot-li'); if (b) rotSelect(b.dataset.g, true); });
+    $('rotTable').addEventListener('click', (e) => {
+      const a = e.target.closest('.rot-pick'); if (a) { e.preventDefault(); rotSelect(a.dataset.g, true); return; }
+      const th = e.target.closest('th.sortable'); if (!th) return;
+      const k = +th.dataset.k;
+      if (rot.sortK === k) rot.sortDir = -rot.sortDir; else { rot.sortK = k; rot.sortDir = k === 0 ? 1 : -1; }
+      renderRotTable();
+    });
+  }
+
   function route() {
     const h = location.hash.replace(/^#/, '') || 'overview';
     const [tab, arg] = h.split('/');
@@ -1825,7 +2015,7 @@
     if (t === 'v2') renderV2().then(() => Object.values(charts).forEach((c) => c.resize()));
     if (t === 'select') renderSelect();
     if (t === 'breakout') renderBreakout();
-    if (t === 'industry') renderIndustry().then(() => Object.values(charts).forEach((c) => c.resize()));
+    if (t === 'industry') renderIndTab().then(() => Object.values(charts).forEach((c) => c.resize()));
     current = t;
     setTimeout(() => Object.values(charts).forEach((c) => c.resize()), 0);
     window.scrollTo(0, 0);
@@ -1847,7 +2037,7 @@
     if (current === 'v2') renderV2();
     if (current === 'select') renderSelect();
     if (current === 'breakout') renderBreakout();
-    if (current === 'industry') renderIndustry();
+    if (current === 'industry') renderIndTab();
   }
 
   function bind() {
@@ -1889,7 +2079,7 @@
     seg('rpMarket', (d) => { rp.mk = d.k; renderReports(); });
     seg('rpH', (d) => { rp.h = d.h; renderReports(); });
     seg('v2H', (d) => { v2.h = d.h; renderV2(); });
-    bindIndustry();
+    bindIndustry(); bindRotation();
     $('rpCurveSel').addEventListener('change', (e) => { rp.curve = e.target.value; renderRpCurve(S.picks.markets[rp.mk]); });
     $('rpOnlyPass').addEventListener('change', () => renderRpToday(S.picks.markets[rp.mk]));
     $('rpRecentSel').addEventListener('change', (e) => { rp.recentR = e.target.value; rp.page = 0; renderRpRecent(S.picks.markets[rp.mk]); });

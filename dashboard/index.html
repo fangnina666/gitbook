@@ -44,7 +44,7 @@
       <a href="#reports" data-tab="reports" role="tab">報告回測與預測</a>
       <a href="#v2" data-tab="v2" role="tab">新版算法 v2</a>
       <a href="#breakout" data-tab="breakout" role="tab">起漲訊號</a>
-      <a href="#industry" data-tab="industry" role="tab">產業鏈</a>
+      <a href="#industry" data-tab="industry" role="tab">產業輪動</a>
     </nav>
     <div class="right">
       <span id="updated" class="muted small"></span>
@@ -524,8 +524,12 @@
     <!-- ================= 產業鏈（台美股） ================= -->
     <section id="tab-industry" class="tab" hidden>
       <div class="section-head">
-        <h1>產業鏈 <span class="muted">台股 × 美股</span> <span id="inAsof" class="muted small"></span></h1>
-        <div class="ctrls">
+        <h1>產業 <span class="muted">台股 × 美股</span> <span id="inAsof" class="muted small"></span></h1>
+        <div class="seg" id="inView"><a href="#industry/rotation" data-v="rot">輪動與消長</a><a href="#industry/ai_server" data-v="chain">產業鏈地圖</a></div>
+        <div class="ctrls" id="rotCtrls">
+          <div class="seg small" id="rotMk"><button data-k="tw" class="on">台股</button><button data-k="us">美股</button></div>
+        </div>
+        <div class="ctrls" id="chainCtrls" hidden>
           <div class="search in-search">
             <input id="inInput" list="inList" placeholder="找個股：2330、NVDA、廣達…" autocomplete="off" />
             <datalist id="inList"></datalist>
@@ -533,6 +537,47 @@
           <div class="seg small" id="inRange"><span class="seg-label">漲跌</span><button data-n="5">5 日</button><button data-n="20" class="on">20 日</button><button data-n="60">60 日</button><button data-n="120">半年</button></div>
         </div>
       </div>
+      <div id="rotView">
+        <div id="rotPending" hidden></div>
+        <div id="rotBody">
+          <div id="rotUsNote" class="note warn small" hidden>美股只用價格趨勢排名，沒有法人與營收，也還沒有足夠長的資料可以回測，請當參考。</div>
+          <div id="rotCards" class="rot-cards"></div>
+          <div class="grid2 rot-main">
+            <div class="card">
+              <div class="card-head"><h2>輪動圖</h2><span class="muted small"><span class="dot" style="background:var(--sb-up)"></span>前段　<span class="dot" style="background:var(--s-bench)"></span>中段　<span class="dot" style="background:var(--sb-accent)"></span>後段；黑線是所選族群近 15 日的路徑</span></div>
+              <div id="chRotMap" class="chart rot-map"></div>
+            </div>
+            <div class="card" id="rotDetail"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>強弱變化</h2><span class="muted small">每格一週，越紅越強、越藍越弱；依目前強度排序，點族群看細節</span></div>
+            <div id="chRotHeat" class="chart"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>全部族群</h2><span class="muted small">點欄位標題排序</span></div>
+            <div id="rotTable" class="tbl-wrap"></div>
+          </div>
+          <div class="card" id="rotBtCard">
+            <div class="card-head"><h2>台股回測：這個分數準不準</h2><span class="muted small" id="rotBtNote"></span></div>
+            <div class="grid2 tight">
+              <div><h3>各狀態之後的表現（和全部族群平均比）</h3><div id="rotBtSt" class="tbl-wrap"></div></div>
+              <div><h3>每 20 個交易日換一次的年度報酬</h3><div id="rotBtYr" class="tbl-wrap"></div></div>
+            </div>
+            <div class="method small"><ul id="rotBtTxt"></ul></div>
+          </div>
+          <div class="card method small">
+            <h2>資料說明</h2>
+            <ul>
+              <li><b>強度分</b>是族群之間的名次，0 最弱、100 最強。台股把三項名次平均後再排名：趨勢（60、120、240 日相對全部族群的漲幅）、法人（外資＋投信近 20 日買超占族群市值）、營收（族群內近 3 個月平均年增率的中位數）。</li>
+              <li><b>狀態</b>：分數 60 以上，20 日內升超過 10 分是「轉強」、跌超過 10 分是「高檔降溫」，其餘是「強勢」；40 以下，升超過 10 分是「低檔反彈」，其餘是「弱勢」；中間是「中性」。</li>
+              <li>族群把半導體、電子業拆成次產業，其餘沿用官方產業別，每檔只屬於一個族群，漲跌為等權平均。名單在 <code>dashboard/build/industry_groups.py</code>。</li>
+              <li>成交比重與站上季線比例只供觀察，沒有算進分數；回測時成交比重幾乎沒有預測力。</li>
+              <li>回測的股票是用 2026 年 12 月市值前 400 大往回推，中途衰退或下市的公司不在內，報酬會偏高；也看過這段歷史才決定公式。只有「最強 8 族群」扣了換股成本，全部不含股利。過去表現不代表未來，不是投資建議。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div id="chainView" hidden>
       <div id="inPending" hidden></div>
       <div id="inBody">
         <div id="inChains" class="in-chains"></div>
@@ -566,6 +611,7 @@
             <li>產業鏈走勢為鏈內台股、美股各自等權平均（每檔每日報酬平均後累乘），台美交易日不同，各自畫在自己的日期上。</li>
           </ul>
         </div>
+      </div>
       </div>
     </section>
 

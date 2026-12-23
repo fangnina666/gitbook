@@ -20,6 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from industry_chains import CHAINS, STOCKS  # noqa: E402
+from industry_groups import US as US_GROUPS  # noqa: E402
 
 DAYS = 260  # 每檔保留約一年的收盤價
 
@@ -75,7 +76,7 @@ def main():
     if a.fetch_us:
         from build_picks import fetch_us
         start = (datetime.now(timezone.utc) - timedelta(days=400)).strftime("%Y%m%d")
-        fetch_us(us_path, set(us_codes), start)
+        fetch_us(us_path, set(us_codes) | {c for v in US_GROUPS.values() for c in v.split()}, start)   # 產業輪動的美股族群一起抓
 
     meta = json.loads((data / "meta.json").read_text(encoding="utf-8"))
     names = meta.get("names", {})

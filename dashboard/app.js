@@ -458,6 +458,60 @@
     return out.sort((x, y) => x.k - y.k || x.rid.localeCompare(y.rid));
   }
 
+  // 大戶持股與季財報（data/fund/，依代號第一碼分檔），看到那一檔才載入
+  const fund = {};
+  function loadFund(c) {
+    const k = c[0];
+    if (!fund.meta) fund.meta = getJSON('fund/meta.json').catch(() => null);
+    if (!fund[k]) fund[k] = getJSON(`fund/${k}.json`).catch(() => null);
+    return Promise.all([fund.meta, fund[k]]);
+  }
+  async function renderFund(c) {
+    const [M, part] = await loadFund(c);
+    if (stS.code !== c) return;   // 載入期間已經換看別檔
+    const x = (part && part[c]) || { h: [], q: [] };
+    const p1 = (v, n = 1) => isNum(v) ? v.toFixed(n) + '%' : '—';
+    const pp = (v) => isNum(v) ? `${v > 0 ? '+' : ''}${v.toFixed(2)} 個百分點` : '';
+
+    // 大戶持股：[週, 千張%, 400 張以上%, 10 張以下%, 千張人數, 股東數]
+    const h = x.h, L = h[h.length - 1], P = h[h.length - 2];
+    $('stHoldNote').textContent = L ? `資料日 ${fmtD(M.weeks[L[0]])} · 每週更新` : '';
+    const d = (i) => P && isNum(L[i]) && isNum(P[i]) ? L[i] - P[i] : NaN;
+    $('stHoldKpis').innerHTML = L ? [
+      { k: '超過 1,000 張', v: p1(L[1], 2), s: P ? `較前週 ${pp(d(1))}` : `${fmt(L[4])} 人` },
+      { k: '超過 400 張', v: p1(L[2], 2), s: P ? `較前週 ${pp(d(2))}` : '' },
+      { k: '10 張以下', v: p1(L[3], 2), s: P ? `較前週 ${pp(d(3))}` : '' },
+      { k: '股東人數', v: fmt(L[5]), s: P ? `較前週 ${sgn(d(5))}` : '' },
+    ].map((q) => `<div class="kpi"><div class="k">${q.k}</div><div class="v">${q.v}</div><div class="s">${q.s}</div></div>`).join('') : '<div class="empty">沒有這檔的大戶持股資料</div>';
+    $('stHoldFoot').textContent = !L ? '' : '各級距持股占集保庫存的比例。' + (h.length < 2 ? '來源只提供最新一週，第二週起會顯示變化與走勢圖。' : '');
+    $('chHold').hidden = h.length < 2;
+    if (h.length >= 2) safe('chHold', () => {
+      const b = base(), ln = (name, i, color) => ({ name, type: 'line', data: h.map((r) => r[i]), symbolSize: 6, showSymbol: h.length < 15, lineStyle: { width: 2, color }, itemStyle: { color } });
+      chart('chHold').setOption({
+        textStyle: b.textStyle, legend: b.legend, grid: { left: 48, right: 16, top: 34, bottom: 28 },
+        tooltip: Object.assign(b.tooltip, { valueFormatter: (v) => p1(v, 2) }),
+        xAxis: xCat(b, h.map((r) => fmtD(M.weeks[r[0]]))),
+        yAxis: yVal(b, 0, { axisLabel: { color: b.text2, formatter: '{value}%' } }),
+        series: [ln('超過 1,000 張', 1, css('--s-foreign')), ln('超過 400 張', 2, css('--s-it')), ln('10 張以下', 3, css('--s-bench'))],
+      }, true);
+      chart('chHold').resize();
+    });
+
+    // 季財報：[季, 營收, 營收年增, 毛利率, 營益率, 淨利, 淨利年增, EPS]
+    const g = (v) => isNum(v) ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '—';
+    $('stFinNote').textContent = x.q.length ? '單季，金額單位：億元' : '';
+    $('stFin').innerHTML = table([
+      { h: '季別', l: true, v: (r) => M.quarters[r[0]] },
+      { h: '營收', v: (r) => fmt(r[1], 1) },
+      { h: '年增', v: (r) => g(r[2]), cls: (r) => cls(r[2]) },
+      { h: '毛利率', v: (r) => p1(r[3]) },
+      { h: '營益率', v: (r) => p1(r[4]) },
+      { h: '淨利', v: (r) => fmt(r[5], 1), cls: (r) => r[5] < 0 ? 'down' : '' },
+      { h: '年增', v: (r) => g(r[6]), cls: (r) => cls(r[6]) },
+      { h: 'EPS', v: (r) => fmt(r[7], 2), cls: (r) => r[7] < 0 ? 'down' : '' },
+    ], x.q.slice().reverse(), { empty: '沒有這檔的季財報資料' });
+  }
+
   function renderStock(code) {
     if (code) stS.code = code;
     if (!S.ph) ensureStockExtras();
@@ -478,6 +532,8 @@
       { k: '報告點名（近 20 日）', v: `${recent.length} 次`, c: '', s: last ? `最近 ${fmtD(last.d)} ${esc(LANE_SHORT[last.rid] || last.rname)}` : '期間內沒有報告點名' },
     ];
     $('stKpis').innerHTML = kp.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
+
+    renderFund(c);
 
     // 圖：股價／各報告點名時間軸／每日買賣超／累積買賣超
     const b = base(), x = S.dates.map(fmtD);

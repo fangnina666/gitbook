@@ -423,6 +423,7 @@
         <div class="card">
           <div class="card-head"><h2 id="seTodayTitle">最新名單</h2><span class="muted small" id="seTodayNote"></span></div>
           <div id="seToday" class="tbl-wrap"></div>
+          <p class="muted small" id="seDisp"></p>
         </div>
         <div class="card">
           <div class="card-head"><h2>跟綜合推薦比：上線後成績</h2><span class="muted small" id="seLiveNote"></span></div>
@@ -443,6 +444,7 @@
             <li><b>候選</b>：當天被任一份台股報告點名。只被列為「偏空」「未標方向」或「反轉候選（風險）」的不算，其中「未標方向」常常其實是法人大賣超。</li>
             <li><b>大型股</b>：近 20 日法人買賣金額在全市場排前 10%。</li>
             <li><b>成交金額</b>：近 20 日平均每天 1 億元以上。這項資料從 2026/11/2 才有，更早的回測沒套用。</li>
+            <li><b>處置股</b>：下一個交易日還在處置期間的不選，因為改成分盤撮合，不好買賣。資料來自證交所與櫃買中心公告，只用當天已公布的。</li>
             <li><b>排序</b>：法人成交規模、市值、近 3 個月營收年增，三項在候選中的百分位平均就是分數，取前 8 檔。候選不足時寧可少列。</li>
             <li><b>大盤</b>：加權指數在 20 日均線之上才列為「精選」；在均線之下改列「觀察」，不建議進場，成績分開計算。</li>
             <li><b>名單凍結</b>：隔天收盤價出現後，當天名單就不再更動，之後只補上報酬。</li>

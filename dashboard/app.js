@@ -1396,11 +1396,20 @@
       { h: '當天報告點名', l: true, cls: () => 'wrap', v: tags },
     ];
     $('seToday').innerHTML = table(cols, today, { empty: '這一天沒有股票通過全部條件' });
+    $('seDisp').innerHTML = seDisposed(M);
     $('seLiveNote').textContent = `${fmtD(M.start)} 起的名單`;
     $('seLive').innerHTML = seCompare(D.live) || '<div class="empty">上線後的名單最快要 5 個交易日才有成績，累積中</div>';
     $('seBtNote').textContent = `${fmtD(M.bt_from)}～${fmtD(M.start)} 之前`;
     $('seBt').innerHTML = seCompare(D.backtest) || '<div class="empty">沒有資料</div>';
     boHist('se', D.signals, M.start, [cols[1], cols[3], cols[8]]);
+  }
+  // 當天點名中因處置而排除的股票；當天傍晚的公告還沒抓到時要說明，避免誤以為已經排除乾淨
+  function seDisposed(M) {
+    const ck = M.disp_checked || {}, name = { TWSE: '上市', TPEx: '上櫃' };
+    const late = Object.keys(name).filter((k) => !ck[k] || ck[k] < `${fmtD(M.last)} 18:00`);
+    const list = (M.disposed || []).map(([c, end]) => `${stkLink(c)}（處置到 ${fmtD(end)}）`).join('、');
+    return (list ? `<b>處置中，已排除</b>：${list}。` : late.length ? '' : '這一天的點名中沒有處置股。')
+      + (late.length ? ` <b>⚠️ ${late.map((k) => `${name[k]}處置公告${ck[k] ? `只更新到 ${ck[k]}` : '還沒有資料'}`).join('、')}</b>，名單可能還有剛被處置的股票，買進前請自行確認。` : '');
   }
   // 精選／綜合推薦／綜合推薦主攻並排，大盤在均線上、下分開；完全沒有成績時回傳空字串
   function seCompare(R) {

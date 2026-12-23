@@ -8,8 +8,9 @@
      （「未標方向」是法人進出報告裡看不出買或賣的，常常其實是大賣超）
   2. 大型股：近 20 日法人買賣金額在全市場排前 10%（沿用 build_picks.py 2026-12-04 訂的定義）
   3. 成交金額：近 20 日平均每天 ≥ 1 億元（資料從 2026/11/2 起，更早的日子略過這一條）
-  4. 排序：法人成交規模、市值、近 3 個月營收年增的百分位平均（沿用新版算法 v2 採用的三個因子），取前 8 檔
-  5. 大盤：加權指數在 20 日均線之上才是「精選」；在均線之下改列「觀察」，不建議進場，成績分開計算
+  4. 處置股：訊號日當天以前已公布、而且下一個交易日還在處置期間的不選（分盤撮合，不好買賣）
+  5. 排序：法人成交規模、市值、近 3 個月營收年增的百分位平均（沿用新版算法 v2 採用的三個因子），取前 8 檔
+  6. 大盤：加權指數在 20 日均線之上才是「精選」；在均線之下改列「觀察」，不建議進場，成績分開計算
 
 追蹤：訊號日的下一個交易日收盤進場，持有 5／10／20 日。隔天收盤價出現後該日名單就凍結，
 之後重跑只補上報酬。每天的股票先平均、每天權重相同，綜合推薦只跟「同樣的日子」比。
@@ -81,13 +82,35 @@ def turnover(ex: V2.Extra, px: V1.Prices, t: int):
     return {c: tot[c] / cnt[c] for c in tot}
 
 
-def choose(px, ex, LP, t, who):
+def load_disposal(extra: Path):
+    """(處置公告, {市場: 最後抓成功的台北時間})；檔案還沒產生就回傳空的，網站會提示沒有排除。"""
+    p = extra / "disposal.json"
+    if not p.exists():
+        log(f"⚠️ 找不到處置股資料 {p}，這次沒有排除處置股")
+        return [], {}
+    j = json.loads(p.read_text(encoding="utf-8"))
+    return j["rows"], j["checked"]
+
+
+def disposed(rows, d: str):
+    """{代號: 處置迄日}：d 收盤後已知、下一個交易日仍在處置的股票。
+
+    公布後次一營業日起處置，迄日也是營業日，所以「迄日在 d 之後」就等於下一個交易日還在處置。
+    """
+    out = {}
+    for r in rows:
+        if r["announced"] <= d < r["end"]:
+            out[r["ticker"]] = max(out.get(r["ticker"], ""), r["end"])
+    return out
+
+
+def choose(px, ex, LP, t, who, bad):
     """某交易日的名單（已排序，最多 TOP_N 檔）。"""
     turn = turnover(ex, px, t)
     pool = []
     for c, w in sorted(who.items()):
         lp = LP.get(c)
-        if not (w - EXCLUDE) or lp is None or not (lp[t] >= V1.BIG_PCT) or not np.isfinite(px.raw[c][t]):
+        if c in bad or not (w - EXCLUDE) or lp is None or not (lp[t] >= V1.BIG_PCT) or not np.isfinite(px.raw[c][t]):
             continue
         if turn is not None and turn.get(c, 0) < MIN_TURNOVER:
             continue
@@ -163,6 +186,7 @@ def build(reports_dir: Path, data: Path, extra: Path, prev: dict | None):
     picks, meta = V1.load_picks(reports_dir, data / "wave.json")
     tw = [r for r in picks if meta[r]["market"] == "tw"]
     M = mentions(picks, meta, px)
+    disp, disp_checked = load_disposal(extra)
     days = [t for t in sorted(M) if t >= 20]
     if not days:
         raise SystemExit("❌ 沒有任何一天同時有報告與股價")
@@ -174,7 +198,7 @@ def build(reports_dir: Path, data: Path, extra: Path, prev: dict | None):
     lists = {}
     for t in days:
         d = px.dates[t]
-        lists[t] = frozen.get(d, []) if d in done and t + 1 < px.N else choose(px, ex, LP, t, M[t])
+        lists[t] = frozen.get(d, []) if d in done and t + 1 < px.N else choose(px, ex, LP, t, M[t], disposed(disp, d))
 
     sel = {t: [s["c"] for s in v] for t, v in lists.items()}
     reco = {t: [c for c, w in M[t].items() if any(r == "reco" for r, _ in w)] for t in days}
@@ -194,13 +218,15 @@ def build(reports_dir: Path, data: Path, extra: Path, prev: dict | None):
             signals.append(s)
     last = days[-1]
     got = {r for w in M[last].values() for r, _ in w}
+    bad = disposed(disp, px.dates[last])
     ma = float(np.nanmean(px.bench[max(0, last - V1.MKT_MA + 1):last + 1]))
     return {
         "meta": {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "last": px.dates[last], "price_to": px.dates[-1],
                  "start": START_DATE, "bt_from": px.dates[days[0]], "top_n": TOP_N, "cost": COST, "min_turnover": MIN_TURNOVER,
                  "tx": r4(px.bench[last], 2), "tx_ma": r4(ma, 2), "mkt_up": bool(UP[last]),
                  "reports": {r: meta[r]["name"] for r in tw}, "missing": [r for r in tw if r not in got],
-                 "n_all": len(M[last]), "n_reco": len(reco[last])},
+                 "n_all": len(M[last]), "n_reco": len(reco[last]),
+                 "disposed": [[c, bad[c]] for c in sorted(M[last]) if c in bad], "disp_checked": disp_checked},
         "days": [px.dates[t] for t in days if px.dates[t] >= SHOW_FROM],
         "live": stat(start), "backtest": stat(before), "live_days": len(start),
         "signals": signals,

@@ -298,3 +298,31 @@ td a.stk { font-weight: 600; }
   #tab-industry .section-head .ctrls { width: 100%; }
 }
 .kpis.in-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* ---------- 產業輪動 ---------- */
+#inView a { padding: 4px 16px; border-radius: 999px; font-weight: 600; color: var(--sb-text-2); white-space: nowrap; }
+#inView a.on { background: var(--sb-surface); color: var(--sb-accent); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.rot-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.rot-card { margin: 0; padding: 14px 16px; }
+.rot-card p { margin: 0 0 6px; line-height: 1.45; }
+.rot-li { display: flex; justify-content: space-between; gap: 8px; width: 100%; border: 0; background: none; font: inherit; color: var(--sb-text); padding: 4px 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer; text-align: left; box-sizing: content-box; }
+.rot-li:hover { background: var(--sb-surface-2); }
+.rot-li b { font-family: var(--sb-mono); }
+.rot-main { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+.chart.rot-map { height: 600px; }
+.chart.rot-line { height: 180px; margin-top: 12px; }
+.rot-mem { max-height: 250px; overflow: auto; margin-top: 10px; }
+.rot-sum { margin: 0 0 8px; }
+.rot-bar { display: grid; grid-template-columns: 36px minmax(50px, 1fr) 30px minmax(0, 1.5fr); gap: 8px; align-items: center; font-size: 13px; margin: 5px 0; }
+.rot-bar i { height: 8px; border-radius: 4px; background: var(--sb-surface-2); overflow: hidden; }
+.rot-bar u { display: block; height: 100%; border-radius: 4px; background: var(--sb-accent); }
+.rot-bar b { font-family: var(--sb-mono); text-align: right; }
+.rot-bar em { font-style: normal; color: var(--sb-text-2); font-size: 12.5px; }
+.rot-st { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid transparent; --c: var(--sb-text-2); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
+.rot-st.st0 { background: var(--sb-up); color: var(--sb-surface); }
+.rot-st.st1 { --c: var(--sb-up); }
+.rot-st.st2 { --c: var(--sb-up); background: transparent; border: 1px dashed var(--c); }
+.rot-st.st4 { --c: var(--sb-accent); background: transparent; border: 1px dashed var(--c); }
+.rot-st.st5 { --c: var(--sb-accent); }
+@media (max-width: 1000px) { .rot-main { grid-template-columns: minmax(0, 1fr); } .rot-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .chart.rot-map { height: 420px; } .rot-card { padding: 10px 12px; } .rot-cards { gap: 8px; } }

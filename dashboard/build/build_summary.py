@@ -166,8 +166,9 @@ def fetch_index(month: str) -> dict[str, list]:
     return out
 
 
-def update(days: dict[str, dict], start: date, end: date, refresh: str | None) -> int:
-    """補 start～end 缺的部分；refresh 那天的法人金額即使有了也重抓一次。回傳失敗次數。"""
+def update(days: dict[str, dict], start: date, end: date, refresh: str | None, budget_min: float = 60) -> int:
+    """由新到舊補 start～end 缺的部分；refresh 那天的法人金額即使有了也重抓一次。回傳失敗次數。"""
+    deadline = time.time() + budget_min * 60
     months, x = [], start.replace(day=1)
     while x <= end:
         months.append(f"{x:%Y%m}")
@@ -182,11 +183,14 @@ def update(days: dict[str, dict], start: date, end: date, refresh: str | None) -
             failed += 1
     a, b = f"{start:%Y%m%d}", f"{end:%Y%m%d}"
     # 今天可能還沒列進每月成交資訊，所以平日一律直接問問看
-    todo = sorted({d for d in index if a <= d <= b} | ({b} if end.weekday() < 5 else set()))
+    todo = sorted({d for d in index if a <= d <= b} | ({b} if end.weekday() < 5 else set()), reverse=True)
 
     def run(market: str) -> tuple[list, int]:
         got, bad = [], 0
         for d in todo:
+            if time.time() > deadline:
+                log(f"⏱️ {market} 超過時間預算，剩下的下次再補")
+                break
             for kind in ("inst", "mg"):
                 have = market in days.get(d, {}).get(kind, {})
                 if have and not (kind == "inst" and d == refresh):

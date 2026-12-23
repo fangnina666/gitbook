@@ -8,43 +8,20 @@ permissions:
 jobs:
   p:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        r: ['20250901 20251231','20260101 20260430','20260501 20260831','20260901 20261223']
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: dashboard/build}
       - run: |
-          pip install -q requests; set -- ${{ matrix.r }}
+          pip install -q requests
           cat > /tmp/d.py <<'P'
-          import sys; sys.path.insert(0,'dashboard/build')
+          import sys,time; sys.path.insert(0,'dashboard/build')
           import build_summary as b
-          b.SOURCES["mg","otc"]=(b.SOURCES["mg","otc"][0], b.SOURCES["mg","otc"][1])
-          g=b.get_json
-          b.get_json=lambda u,p,tries=4: {} if u.endswith('margin/balance') else g(u,p,tries)
-          sys.argv=['x','--from',sys.argv[1],'--to',sys.argv[2],'--out','out.json']; b.main()
+          t=time.time()
+          for x in "20261223:inst 20261223:mg 20261222:inst 20261222:mg 20261221:inst 20261221:mg 20261218:inst 20261218:mg 20261217:inst 20261217:mg 20261216:inst 20261216:mg 20261215:inst 20261215:mg 20261214:inst 20261214:mg 20261211:inst 20261211:mg 20261210:inst 20261210:mg 20261209:inst 20261209:mg 20261208:inst 20261208:mg 20261207:inst 20261207:mg 20261204:inst 20261204:mg 20261203:inst 20261203:mg 20261202:inst 20261202:mg 20261201:inst 20261201:mg 20261130:inst 20261130:mg 20261127:inst 20261127:mg 20261126:inst 20261126:mg 20261125:inst 20261125:mg 20261124:inst 20261124:mg 20261123:inst 20261123:mg 20261120:inst 20261120:mg 20261119:inst 20261119:mg 20261118:inst 20261118:mg 20261117:inst 20261117:mg 20261116:inst 20261116:mg 20261113:inst 20261113:mg 20261112:inst 20261112:mg 20261111:inst 20261111:mg 20261110:inst 20261110:mg 20261109:inst 20261109:mg 20261106:inst 20261106:mg 20261105:inst 20261105:mg 20261104:inst 20261104:mg 20261103:inst 20261103:mg 20261102:inst 20261102:mg 20261030:inst 20261030:mg 20261029:inst 20261029:mg 20261028:inst 20261028:mg 20261027:inst 20261027:mg 20261022:inst 20261022:mg 20261021:inst 20261021:mg 20261020:inst 20261020:mg 20261019:inst 20261019:mg 20261016:mg 20260922:inst 20260831:inst 20260831:mg 20260828:inst 20260828:mg 20260827:inst 20260827:mg 20260826:inst 20260826:mg 20260825:inst 20260825:mg 20260824:inst 20260824:mg 20260821:inst 20260821:mg 20260820:inst 20260820:mg 20260819:inst 20260819:mg 20260818:inst 20260818:mg 20260817:inst 20260817:mg 20260814:inst 20260814:mg 20260813:inst 20260813:mg 20260812:inst 20260812:mg 20260811:inst 20260811:mg 20260810:inst 20260810:mg 20260807:inst 20260807:mg 20260806:inst 20260806:mg 20260805:inst 20260805:mg 20260804:inst 20260804:mg 20260803:inst 20260803:mg 20260731:inst 20260731:mg 20260730:inst 20260730:mg 20260729:inst 20260729:mg 20260728:inst 20260728:mg 20260727:inst 20260727:mg 20260724:inst 20260724:mg 20260723:inst 20260723:mg 20260722:inst 20260722:mg 20260721:inst 20260721:mg 20260720:inst 20260720:mg 20260717:inst 20260717:mg 20260716:inst 20260716:mg 20260715:inst 20260715:mg 20260714:inst 20260714:mg 20260713:inst 20260713:mg 20260709:inst 20260709:mg 20260708:inst 20260708:mg 20260707:inst 20260707:mg 20260706:inst 20260706:mg 20260703:inst 20260703:mg 20260702:inst 20260702:mg 20260701:inst 20260701:mg 20260630:inst 20260630:mg 20260629:inst 20260629:mg 20260626:inst 20260626:mg 20260625:inst 20260625:mg 20260624:inst 20260624:mg 20260623:inst 20260623:mg 20260622:inst 20260622:mg 20260618:inst 20260618:mg 20260617:inst 20260617:mg 20260616:inst 20260616:mg 20260615:inst 20260615:mg 20260612:inst 20260612:mg 20260611:inst 20260611:mg 20260610:inst 20260610:mg 20260609:mg 20260430:inst 20260430:mg 20260429:inst 20260429:mg 20260428:inst 20260428:mg 20260427:inst 20260427:mg 20260424:inst 20260424:mg 20260423:inst 20260423:mg 20260422:inst 20260422:mg 20260421:inst 20260421:mg 20260420:inst 20260420:mg 20260417:inst 20260417:mg 20260416:inst 20260416:mg 20260415:inst 20260415:mg 20260414:inst 20260414:mg 20260413:inst 20260413:mg 20260410:inst 20260410:mg 20260409:inst 20260409:mg 20260408:inst 20260408:mg 20260407:inst 20260407:mg 20260402:inst 20260402:mg 20260401:inst 20260401:mg 20260331:inst 20260331:mg 20260330:inst 20260330:mg 20260327:inst 20260327:mg 20260326:inst 20260326:mg 20260325:inst 20260325:mg 20260324:inst 20260324:mg 20260323:inst 20260323:mg 20260320:inst 20260320:mg 20260319:inst 20260319:mg 20260318:inst 20260318:mg 20260317:inst 20260317:mg 20260316:inst 20260316:mg 20260313:inst 20260313:mg 20260312:inst 20260312:mg 20260311:inst 20260311:mg 20260310:inst 20260310:mg 20260309:inst 20260309:mg 20260306:inst 20260306:mg 20260305:inst 20260305:mg 20260304:inst 20260304:mg 20260303:inst 20260303:mg 20260302:mg 20251231:inst 20251231:mg 20251230:inst 20251230:mg 20251229:inst 20251229:mg 20251226:inst 20251226:mg 20251224:inst 20251224:mg 20251223:inst 20251223:mg 20251222:inst 20251222:mg 20251219:inst 20251219:mg 20251218:inst 20251218:mg 20251217:inst 20251217:mg 20251216:inst 20251216:mg 20251215:inst 20251215:mg 20251212:inst 20251212:mg 20251211:inst 20251211:mg 20251210:inst 20251210:mg 20251209:inst 20251209:mg 20251208:inst 20251208:mg 20251205:inst 20251205:mg 20251204:inst 20251204:mg 20251203:inst 20251203:mg 20251202:inst 20251202:mg 20251201:inst 20251201:mg 20251128:inst 20251128:mg 20251127:inst 20251127:mg 20251126:inst 20251126:mg 20251125:inst 20251125:mg 20251124:inst 20251124:mg 20251121:inst 20251121:mg 20251120:inst 20251120:mg 20251119:inst 20251119:mg 20251118:inst 20251118:mg 20251117:inst 20251117:mg 20251114:inst 20251114:mg 20251113:inst 20251113:mg 20251112:inst 20251112:mg 20251111:mg 20250910:mg".split():
+              if time.time()-t>2400: break
+              d,k=x.split(':'); r,p=b.SOURCES[k,'otc']
+              try: v=p(b.get_json(*r(d),tries=3),d); print('✅' if v else '…',d,k+'/otc',v or '尚未公布',flush=True)
+              except Exception as e: print('⚠️',d,k,type(e).__name__,e,flush=True)
           P
-          timeout 1000 python -u /tmp/d.py $1 $2 || true
-          echo "@@$(gzip -c out.json | base64 -w0)@@"
-  q:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - run: |
-          cat > /tmp/q.py <<'P'
-          import time,requests
-          def t(n,u,p):
-              s=time.time()
-              try:
-                  r=requests.get(u,params=p,headers={"User-Agent":"Mozilla/5.0"},timeout=70)
-                  j=r.json(); x=(j.get('tables') or [{}])[0]; res=(r.status_code,len(r.content),x.get('date'),x.get('summary'))
-              except Exception as e: res=(type(e).__name__,)
-              print('##',n,round(time.time()-s,1),*res,flush=True); time.sleep(2)
-          O="https://www.tpex.org.tw/www/zh-tw/margin/balance"
-          for d in ("2026/12/23","2026/12/15","2026/11/10","2026/06/10","2025/12/19","2025/09/03"): t(d,O,{"date":d,"response":"json"})
-          t("22 again",O,{"date":"2025/12/19","response":"json"})
-          t("csv",O,{"date":"2025/12/18","response":"csv"})
-          P
-          python3 /tmp/q.py
+          python -u /tmp/d.py

@@ -169,7 +169,9 @@
   // mk：all 上市＋上櫃、tw 上市、otc 上櫃。單位：億元，融券為張
   function marketSeries(mk) {
     const m = S.market, sd = S.sum.days, parts = mk === 'all' ? ['tw', 'otc'] : [mk];
-    const dates = [...new Set([...S.dates.slice(0, S.lastPx + 1), ...Object.keys(sd)])].sort();
+    // 個股資料混有少數休市日；官方合計涵蓋的期間內，以官方有資料的日子為準
+    const off = Object.keys(sd).sort(), lo = off[0], hi = off[off.length - 1];
+    const dates = [...new Set([...S.dates.slice(0, S.lastPx + 1).filter((d) => !off.length || d < lo || d > hi), ...off])].sort();
     const r = { dates, idx: [], chg: [], turn: [], f: [], i: [], d: [], t: [], a: [], ac: [], m: [], s: [], sc: [], est: [] };
     // 所選市場都公布了才加總，避免只有上市就當成全市場
     const add = (o, get) => o && parts.every((p) => o[p]) ? parts.reduce((s, p) => s + get(o[p]), 0) : null;
@@ -177,7 +179,7 @@
       const x = sd[d] || {}, k = S.idx[d], ix = x.idx || [];
       r.idx.push(ix[0] ?? (k !== undefined ? m.taiex[k] : null));
       r.chg.push(ix[1] ?? null); r.turn.push(ix[2] ?? null);
-      const est = !x.inst && mk === 'all' && k !== undefined;
+      const est = mk === 'all' && k !== undefined && !(x.inst && parts.every((p) => x.inst[p]));
       for (const w of ['f', 'i', 'd']) r[w].push(est ? m[w][k] : add(x.inst, (v) => v[w][0] - v[w][1]));
       const n = r.f.length - 1;
       r.t.push(isNum(r.f[n]) ? r.f[n] + r.i[n] + r.d[n] : null);

@@ -6,7 +6,7 @@ on:
   schedule:
     - cron: '37 7,8 * * 1-5'     # 台灣 15:37、16:37（三大法人）
     - cron: '37 13,14 * * 1-5'   # 台灣 21:37、22:37（融資融券）
-    - cron: '7 0 * * 2-6'        # 台灣隔天 08:07 補漏
+    - cron: '7 0 * * 2-6'        # 台灣隔天 08:07 補漏（含更早還缺的歷史）
   workflow_dispatch:
     inputs:
       from:
@@ -43,7 +43,8 @@ jobs:
         id: build
         env:
           FROM: ${{ github.event.inputs.from }}
-        run: python dashboard/build/build_summary.py ${FROM:+--from "$FROM"}
+          CATCH_UP: ${{ github.event.schedule == '7 0 * * 2-6' && '1' || '' }}   # 白天才補歷史，不耽誤當天的更新
+        run: python -u dashboard/build/build_summary.py ${FROM:+--from "$FROM"} ${CATCH_UP:+--catch-up}
 
       # 部分來源失敗時，已抓到的仍然先上線；該次執行維持失敗狀態
       - name: Commit and push

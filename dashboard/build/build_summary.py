@@ -166,24 +166,25 @@ def fetch_index(month: str) -> dict[str, list]:
     return out
 
 
-def update(days: dict[str, dict], start: date, end: date, refresh: str | None, budget_min: float = 60) -> int:
-    """由新到舊補 start～end 缺的部分；refresh 那天的法人金額即使有了也重抓一次。回傳失敗次數。"""
+def update(days: dict[str, dict], start: date, end: date, refresh: str | None,
+           catch_up: bool, budget_min: float) -> int:
+    """由新到舊補 start～end 缺的部分；refresh 那天的法人金額即使有了也重抓一次。
+    catch_up：start 之前缺一部分的日子也一起補。回傳最新一天的失敗次數（舊的失敗下次會再補）。"""
     deadline = time.time() + budget_min * 60
     months, x = [], start.replace(day=1)
     while x <= end:
         months.append(f"{x:%Y%m}")
         x = (x + timedelta(days=32)).replace(day=1)
     index: dict[str, list] = {}
-    failed = 0
     for m in months:
         try:
             index.update(fetch_index(m))
         except Exception as e:  # noqa: BLE001  指數抓不到不影響籌碼
             log(f"⚠️ {m} 加權指數抓取失敗：{e}")
-            failed += 1
     a, b = f"{start:%Y%m%d}", f"{end:%Y%m%d}"
     # 今天可能還沒列進每月成交資訊，所以平日一律直接問問看
-    todo = sorted({d for d in index if a <= d <= b} | ({b} if end.weekday() < 5 else set()), reverse=True)
+    todo = sorted({d for d in index if a <= d <= b} | ({b} if end.weekday() < 5 else set())
+                  | ({d for d in days if d < a} if catch_up else set()), reverse=True)
 
     def run(market: str) -> tuple[list, int]:
         got, bad = [], 0
@@ -200,7 +201,7 @@ def update(days: dict[str, dict], start: date, end: date, refresh: str | None, b
                     v = parse(get_json(*req(d)), d)
                 except Exception as e:  # noqa: BLE001  單一來源失敗不擋其他
                     log(f"⚠️ {d} {kind}/{market}：{type(e).__name__}: {e}")
-                    bad += 1
+                    bad += d == todo[0]
                     continue
                 log(f"{'✅' if v else '…'} {d} {kind}/{market} {v or '尚未公布'}")
                 if v:
@@ -210,13 +211,12 @@ def update(days: dict[str, dict], start: date, end: date, refresh: str | None, b
     with ThreadPoolExecutor(2) as ex:  # 兩個網站各自依序抓
         results = list(ex.map(run, MARKETS))
     for market, (got, bad) in zip(MARKETS, results):
-        failed += bad
         for d, kind, v in got:
             days.setdefault(d, {}).setdefault(kind, {})[market] = v
     for d in days:
         if d in index:
             days[d]["idx"] = index[d]
-    return failed
+    return sum(bad for _, bad in results)
 
 
 def main() -> int:
@@ -224,6 +224,8 @@ def main() -> int:
     ap.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "data" / "summary.json"))
     ap.add_argument("--from", dest="start", help="回補起始 YYYYMMDD（預設補最近 7 天）")
     ap.add_argument("--to", dest="end", help="回補結束 YYYYMMDD（預設今天）")
+    ap.add_argument("--catch-up", action="store_true", help="連同檔案裡更早、還缺一部分的日子一起補")
+    ap.add_argument("--time-budget", type=float, default=40, help="抓取最多花幾分鐘")
     a = ap.parse_args()
 
     out = Path(a.out)
@@ -234,7 +236,8 @@ def main() -> int:
     end = day(a.end) if a.end else today
     start = day(a.start) if a.start else end - timedelta(days=7)
     # 剛公布的法人金額之後可能微調（雙幣 ETF 要等 15:30 匯率），當天每次執行都重抓
-    failed = update(days, start, end, refresh=f"{today:%Y%m%d}")
+    failed = update(days, start, end, refresh=f"{today:%Y%m%d}",
+                    catch_up=a.catch_up, budget_min=a.time_budget)
     if days != old["days"]:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps({"updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

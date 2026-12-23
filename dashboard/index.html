@@ -65,10 +65,28 @@
           <button data-n="22">1 月</button><button data-n="66" class="on">3 月</button><button data-n="132">6 月</button><button data-n="0">全部</button>
         </div>
       </div>
+      <div class="sum-head">
+        <h2>三大法人買賣超 <span id="sumInstDate" class="datetag"></span></h2>
+        <div class="seg small" id="sumMk"><button data-k="all" class="on">上市＋上櫃</button><button data-k="tw">上市</button><button data-k="otc">上櫃</button></div>
+      </div>
       <div class="kpis" id="ovKpis"></div>
+      <div id="sumMargin" hidden>
+        <div class="sum-head"><h2>融資融券 <span id="sumMgDate" class="datetag"></span></h2></div>
+        <div class="kpis" id="mgKpis"></div>
+      </div>
       <div class="card">
-        <div class="card-head"><h2>加權指數與三大法人每日買賣超</h2><span class="muted small">單位：億元（買賣超股數 × 當日收盤價）</span></div>
+        <div class="card-head"><h2>加權指數與三大法人每日買賣超</h2><span class="muted small" id="flowNote"></span></div>
         <div id="chMarket" class="chart tall"></div>
+      </div>
+      <div class="grid2" id="mgCharts" hidden>
+        <div class="card">
+          <div class="card-head"><h2>融資餘額與每日增減</h2><span class="muted small">億元</span></div>
+          <div id="chMargin" class="chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>融券餘額與每日增減</h2><span class="muted small">萬張</span></div>
+          <div id="chShort" class="chart"></div>
+        </div>
       </div>
       <div class="grid2">
         <div class="card">
@@ -76,14 +94,14 @@
           <div id="chCum" class="chart"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>產業資金流向</h2>
+          <div class="card-head"><h2>產業資金流向 <span class="datetag px-date"></span></h2>
             <div class="seg small" id="indDays"><button data-n="1">1 日</button><button data-n="5" class="on">5 日</button><button data-n="20">20 日</button></div>
           </div>
           <div id="chInd" class="chart"></div>
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><h2>買賣超排行</h2>
+        <div class="card-head"><h2>買賣超排行 <span class="datetag px-date"></span></h2>
           <div class="ctrls">
             <div class="seg small" id="rankWho"><button data-k="f" class="on">外資</button><button data-k="i">投信</button><button data-k="d">自營</button><button data-k="t">三大合計</button></div>
             <div class="seg small" id="rankDays"><button data-n="1" class="on">當日</button><button data-n="5">5 日</button><button data-n="20">20 日</button></div>
@@ -96,7 +114,7 @@
       </div>
       <div class="grid2">
         <div class="card">
-          <div class="card-head"><h2>連續買超天數排行</h2>
+          <div class="card-head"><h2>連續買超天數排行 <span class="datetag px-date"></span></h2>
             <div class="seg small" id="streakWho"><button data-k="i" class="on">投信</button><button data-k="f">外資</button><button data-k="t">三大合計</button></div>
           </div>
           <div id="streakTbl" class="tbl-wrap"></div>

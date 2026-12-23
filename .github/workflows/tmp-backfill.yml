@@ -8,7 +8,7 @@ permissions:
 jobs:
   p:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -18,5 +18,33 @@ jobs:
         with: {sparse-checkout: dashboard/build}
       - run: |
           pip install -q requests; set -- ${{ matrix.r }}
-          python dashboard/build/build_summary.py --from $1 --to $2 --out out.json || true
+          cat > /tmp/d.py <<'P'
+          import sys; sys.path.insert(0,'dashboard/build')
+          import build_summary as b
+          b.SOURCES["mg","otc"]=(b.SOURCES["mg","otc"][0], b.SOURCES["mg","otc"][1])
+          g=b.get_json
+          b.get_json=lambda u,p,tries=4: {} if u.endswith('margin/balance') else g(u,p,tries)
+          sys.argv=['x','--from',sys.argv[1],'--to',sys.argv[2],'--out','out.json']; b.main()
+          P
+          timeout 1000 python -u /tmp/d.py $1 $2 || true
           echo "@@$(gzip -c out.json | base64 -w0)@@"
+  q:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          cat > /tmp/q.py <<'P'
+          import time,requests
+          def t(n,u,p):
+              s=time.time()
+              try:
+                  r=requests.get(u,params=p,headers={"User-Agent":"Mozilla/5.0"},timeout=70)
+                  j=r.json(); x=(j.get('tables') or [{}])[0]; res=(r.status_code,len(r.content),x.get('date'),x.get('summary'))
+              except Exception as e: res=(type(e).__name__,)
+              print('##',n,round(time.time()-s,1),*res,flush=True); time.sleep(2)
+          O="https://www.tpex.org.tw/www/zh-tw/margin/balance"
+          for d in ("2026/12/23","2026/12/15","2026/11/10","2026/06/10","2025/12/19","2025/09/03"): t(d,O,{"date":d,"response":"json"})
+          t("22 again",O,{"date":"2025/12/19","response":"json"})
+          t("csv",O,{"date":"2025/12/18","response":"csv"})
+          P
+          python3 /tmp/q.py

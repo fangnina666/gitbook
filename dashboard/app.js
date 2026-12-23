@@ -1401,7 +1401,40 @@
     $('seLive').innerHTML = seCompare(D.live) || '<div class="empty">上線後的名單最快要 5 個交易日才有成績，累積中</div>';
     $('seBtNote').textContent = `${fmtD(M.bt_from)}～${fmtD(M.start)} 之前`;
     $('seBt').innerHTML = seCompare(D.backtest) || '<div class="empty">沒有資料</div>';
-    boHist('se', D.signals, M.start, [cols[1], cols[3], cols[8]]);
+    if (D.exits) {
+      $('seExLive').innerHTML = seExits(D.exits.live, M) || `<p class="muted small">上線後：名單要滿 ${M.hold} 個交易日才算成績，累積中。</p>`;
+      $('seExBt').innerHTML = seExits(D.exits.backtest, M) || '<div class="empty">沒有資料</div>';
+    }
+    $('seExCard').hidden = !D.exits;
+    boHist('se', D.signals, M.start, [cols[1], cols[3], cols[8]], D.exits ? [
+      { h: '停損價', v: (x) => x.stop ? fmt(x.stop.p, 2) : '—' },
+      { h: `停損 ${Math.round(M.stop * 100)}% 結果`, v: (x) => seStop(x, M), cls: (x) => cls(x.stop?.net) },
+    ] : []);
+  }
+  // 單筆的停損狀態：抱著／觸發待賣／已停損／抱滿
+  function seStop(x, M) {
+    const s = x.stop, sub = (t) => ` <span class="muted small">${t}</span>`;
+    if (!s) return '—';
+    if (s.hit && !s.out) return `<b class="down">已觸發</b>${sub(`${fmtD(s.hit)} 跌破，下個交易日賣`)}`;
+    if (s.out) return pct(s.net, 1) + sub(s.hit ? `${fmtD(s.out)} 停損` : `抱滿 ${M.hold} 日`);
+    return '<span class="muted small">未觸發</span>';
+  }
+  // 同一批股票：抱滿 vs 停損並排；完全沒有成績時回傳空字串
+  function seExits(R, M) {
+    const p = (x) => `${Math.round(x * 100)}%`, names = { hold: `抱滿 ${M.hold} 日`, stop: `<b>停損 ${p(M.stop)}（採用）</b>`, alt: `停損 ${p(M.stop_alt)}（比較用）` };
+    const rows = ['up', 'down'].filter((u) => R[u].hold.days).flatMap((u) => ['hold', 'stop', 'alt'].map((k) => ({ u, k, r: R[u][k] })));
+    if (!rows.length) return '';
+    return table([
+      { h: '大盤', l: true, v: (x) => x.u === 'up' ? '均線上（精選）' : '均線下（觀察）' },
+      { h: '出場方式', l: true, v: (x) => names[x.k] },
+      { h: '平均報酬', v: (x) => pct(x.r.net, 1), cls: (x) => cls(x.r.net) },
+      { h: '勝率', v: (x) => `${(x.r.win * 100).toFixed(0)}%` },
+      { h: '對大盤', v: (x) => pct(x.r.tx, 1), cls: (x) => cls(x.r.tx) },
+      { h: '最慘 5% 平均', v: (x) => pct(x.r.worst, 1), cls: (x) => cls(x.r.worst) },
+      { h: '虧超過 20%', v: (x) => `${(x.r.big * 100).toFixed(1)}%` },
+      { h: '平均持有', v: (x) => `${x.r.held.toFixed(1)} 日` },
+      { h: '樣本', v: (x) => `${x.r.n} 筆・${x.r.days} 天` },
+    ], rows);
   }
   // 當天點名中因處置而排除的股票；當天傍晚的公告還沒抓到時要說明，避免誤以為已經排除乾淨
   function seDisposed(M) {
@@ -1480,7 +1513,7 @@
     ], Object.keys(names)) : '<div class="empty">上線後還沒有訊號，累積中</div>';
   }
   // 近期訊號與後續表現
-  function boHist(id, signals, start, mid) {
+  function boHist(id, signals, start, mid, extra = []) {
     const hist = signals.slice(0, 100), pf = (h) => ({ h: `${h} 日`, v: (x) => pct(x.perf[h]?.net, 1), cls: (x) => cls(x.perf[h]?.net) });
     $(id + 'HistNote').textContent = `最近 ${hist.length} 筆 · 報酬已扣成本`;
     $(id + 'Hist').innerHTML = table([
@@ -1491,6 +1524,7 @@
       pf('5'), pf('10'), pf('20'),
       { h: '目前（未扣成本）', v: (x) => x.now ? `${pct(x.now.ret, 1)} <span class="muted small">第 ${x.now.n} 日</span>` : '—', cls: (x) => cls(x.now?.ret) },
       { h: '期間最高', v: (x) => x.now ? pct(x.now.max, 1) : '—' },
+      ...extra,
     ], hist, { empty: '還沒有訊號' });
   }
 

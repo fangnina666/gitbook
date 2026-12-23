@@ -14,6 +14,9 @@
 
 追蹤：訊號日的下一個交易日收盤進場，持有 5／10／20 日。隔天收盤價出現後該日名單就凍結，
 之後重跑只補上報酬。每天的股票先平均、每天權重相同，綜合推薦只跟「同樣的日子」比。
+
+出場：最多抱 20 日；收盤價比進場價低 15% 以上，就在下一個交易日收盤賣出，不設停利。
+「抱滿 20 日」與 10% 停損同時記錄，方便比較。停損只縮小大虧，不會提高平均報酬。
 """
 from __future__ import annotations
 
@@ -39,6 +42,9 @@ MIN_TURNOVER = 1e8        # 元
 TURN_N, TURN_MIN = 20, 10
 HS = (5, 10, 20)
 COST = V1.COST["tw"]
+STOP, STOP_ALT = 0.15, 0.10     # 採用的停損、並排比較用的停損
+HOLD = max(HS)
+MAX_JUMP = 0.115          # 漲跌幅限制 10%；單日變動超過這個值代表減資等未還原，不判斷停損
 EXCLUDE = {("flows", "偏空（轉賣／減碼）"), ("flows", "未標方向"), ("reco", "反轉候選（風險）")}
 r4 = V1.r4
 log = V1.log
@@ -135,11 +141,52 @@ def choose(px, ex, LP, t, who, bad):
     return out
 
 
+def broken(px, c, e, upto=HOLD):
+    """進場後 upto 日內是否有減資等未還原的價格跳空。"""
+    a = px.ff[c][e:min(px.N, e + upto + 1)]
+    with np.errstate(invalid="ignore"):
+        return bool((np.abs(a[1:] / a[:-1] - 1) > MAX_JUMP).any())
+
+
+def stop_exit(px, c, e, stop):
+    """(觸發停損的交易日 index 或 None, 出場的交易日 index)。觸發後隔一個交易日收盤才賣，不假設賣得到停損價。"""
+    a = px.ff[c]
+    for j in range(e + 1, min(px.N, e + HOLD)):
+        if a[j] <= a[e] * (1 - stop):
+            return j, j + 1
+    return None, e + HOLD
+
+
+def compare_exits(px, lists, days):
+    """同一批進場：抱滿 HOLD 日 vs 停損。只算已滿 HOLD 日的股票，每天權重相同；worst 是虧最多的 5% 筆數的平均。"""
+    rules = {"hold": None, "stop": STOP, "alt": STOP_ALT}
+    res = {k: [] for k in rules}
+    for t in days:
+        e = t + 1
+        ok = [c for c in lists.get(t, []) if c in px.ff and V1.realize(px, c, e, HOLD, COST) and not broken(px, c, e)]
+        if not ok:
+            continue
+        for k, stop in rules.items():
+            xs = [e + HOLD if stop is None else stop_exit(px, c, e, stop)[1] for c in ok]
+            res[k].append([(z[0], z[0] - z[1], x - e) for c, x in zip(ok, xs) for z in [V1.realize(px, c, e, x - e, COST)]])
+    out = {}
+    for k, z in res.items():
+        r = out[k] = {"days": len(z), "n": sum(map(len, z))}
+        if z:
+            net = np.sort([x[0] for d in z for x in d])
+            r.update(net=r4(np.mean([np.mean([x[0] for x in d]) for d in z])),
+                     tx=r4(np.mean([np.mean([x[1] for x in d]) for d in z])),
+                     win=r4(np.mean([np.mean([x[0] > 0 for x in d]) for d in z]), 3),
+                     worst=r4(net[:max(1, int(len(net) * 0.05))].mean()), big=r4((net < -0.2).mean(), 3),
+                     held=r4(np.mean([x[2] for d in z for x in d]), 1))
+    return out
+
+
 def outcome(px, s):
-    """補上進場後的報酬。"""
+    """補上進場後的報酬與停損狀態。"""
     t = px.idx[s["d"]]
     e = t + 1
-    s["perf"], s["now"] = {}, None
+    s["perf"], s["now"], s["stop"] = {}, None, None
     a = px.ff.get(s["c"])
     if a is None or e >= px.N or not np.isfinite(px.raw[s["c"]][e]):
         return
@@ -148,6 +195,11 @@ def outcome(px, s):
         z = V1.realize(px, s["c"], e, h, COST)
         if z:
             s["perf"][str(h)] = {"net": r4(z[0]), "tx": r4(z[0] - z[1])}
+    hit, x = stop_exit(px, s["c"], e, STOP)
+    if not broken(px, s["c"], e, x - e):
+        z = V1.realize(px, s["c"], e, x - e, COST)     # 還沒出場就是 None
+        s["stop"] = {"p": r4(a[e] * (1 - STOP), 2), "hit": px.dates[hit] if hit else None,
+                     "out": px.dates[x] if z else None, "net": r4(z[0]) if z else None}
     j = min(px.N - 1, e + max(HS))
     if j > e and np.isfinite(a[j]):
         s["now"] = {"n": j - e, "ret": r4(a[j] / a[e] - 1), "max": r4(np.nanmax(a[e:j + 1]) / a[e] - 1)}
@@ -208,6 +260,8 @@ def build(reports_dir: Path, data: Path, extra: Path, prev: dict | None):
     before = [t for t in days if px.dates[t] < START_DATE]
     stat = lambda ts: {"up": compare(px, groups, [t for t in ts if UP[t]]), "down": compare(px, groups, [t for t in ts if not UP[t]])}
 
+    exits = lambda ts: {"up": compare_exits(px, sel, [t for t in ts if UP[t]]), "down": compare_exits(px, sel, [t for t in ts if not UP[t]])}
+
     signals = []
     for t in reversed(days):
         if px.dates[t] < SHOW_FROM:
@@ -223,12 +277,14 @@ def build(reports_dir: Path, data: Path, extra: Path, prev: dict | None):
     return {
         "meta": {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "last": px.dates[last], "price_to": px.dates[-1],
                  "start": START_DATE, "bt_from": px.dates[days[0]], "top_n": TOP_N, "cost": COST, "min_turnover": MIN_TURNOVER,
+                 "stop": STOP, "stop_alt": STOP_ALT, "hold": HOLD,
                  "tx": r4(px.bench[last], 2), "tx_ma": r4(ma, 2), "mkt_up": bool(UP[last]),
                  "reports": {r: meta[r]["name"] for r in tw}, "missing": [r for r in tw if r not in got],
                  "n_all": len(M[last]), "n_reco": len(reco[last]),
                  "disposed": [[c, bad[c]] for c in sorted(M[last]) if c in bad], "disp_checked": disp_checked},
         "days": [px.dates[t] for t in days if px.dates[t] >= SHOW_FROM],
-        "live": stat(start), "backtest": stat(before), "live_days": len(start),
+        "live": stat(start), "backtest": stat(before),
+        "exits": {"live": exits(start), "backtest": exits(before)}, "live_days": len(start),
         "signals": signals,
     }
 

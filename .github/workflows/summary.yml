@@ -1,0 +1,66 @@
+name: 大盤籌碼概況
+
+# 三大法人買賣金額、融資融券的全市場合計，輸出 dashboard/data/summary.json。
+# 主要由「每日報告調度」（scripts/conductor.py）在官方公布後直接觸發；下面的排程是備援。
+on:
+  schedule:
+    - cron: '37 7,8 * * 1-5'     # 台灣 15:37、16:37（三大法人）
+    - cron: '37 13,14 * * 1-5'   # 台灣 21:37、22:37（融資融券）
+    - cron: '7 0 * * 2-6'        # 台灣隔天 08:07 補漏（含更早還缺的歷史）
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "回補起始 YYYYMMDD（留空＝補最近 7 天缺的）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-summary
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+          ref: main
+          sparse-checkout: dashboard
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q requests
+
+      - name: Build summary.json
+        id: build
+        env:
+          FROM: ${{ github.event.inputs.from }}
+          CATCH_UP: ${{ github.event.schedule == '7 0 * * 2-6' && '1' || '' }}   # 白天才補歷史，不耽誤當天的更新
+        run: python -u dashboard/build/build_summary.py ${FROM:+--from "$FROM"} ${CATCH_UP:+--catch-up}
+
+      # 部分來源失敗時，已抓到的仍然先上線；該次執行維持失敗狀態
+      - name: Commit and push
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          [ -f dashboard/data/summary.json ] || { echo "No summary.json"; exit 0; }
+          git add dashboard/data/summary.json
+          if git diff --staged --quiet; then
+            echo "No changes"; exit 0
+          fi
+          git commit -q -m "chore(dashboard): update market summary $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin main && git push origin HEAD:main && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

@@ -1,5 +1,6 @@
 /* StockBook Dashboard
- * 資料：data/meta.json、market.json、wave.json、m/YYYYMM.json（由 build/build_data.py 產生）
+ * 資料：data/meta.json、market.json、wave.json、m/YYYYMM.json（由 build/build_data.py 產生）、
+ *       summary.json（法人金額與融資融券官方合計，由 build/build_summary.py 產生）
  */
 (function () {
   'use strict';
@@ -35,7 +36,9 @@
 
   // ------------------------------------------------------------ 載入
   async function load() {
-    const [meta, market, wave] = await Promise.all([getJSON('meta.json'), getJSON('market.json'), getJSON('wave.json')]);
+    const [meta, market, wave, sm] = await Promise.all([getJSON('meta.json'), getJSON('market.json'), getJSON('wave.json'),
+      getJSON('summary.json').catch(() => null)]);  // 官方合計抓不到時，概況退回用個股估算
+    S.sum = sm || { days: {} };
     S.meta = meta; S.market = market; S.wave = wave;
     S.dates = meta.dates; S.N = S.dates.length;
     S.idx = Object.fromEntries(S.dates.map((d, i) => [d, i]));
@@ -160,30 +163,112 @@
   const amt = (lots, px) => isNum(lots) && px > 0 ? lots * px / 1e5 : NaN;
 
   // ================================================================ 市場總覽
-  const ov = { n: 66, indN: 5, who: 'f', days: 1, streakWho: 'i' };
+  const ov = { n: 66, indN: 5, who: 'f', days: 1, streakWho: 'i', mk: 'all' };
+
+  // 每日序列：官方合計（summary.json）優先；沒有官方數字的日子用「買賣超股數 × 收盤價」估算
+  // mk：all 上市＋上櫃、tw 上市、otc 上櫃。單位：億元，融券為張
+  function marketSeries(mk) {
+    const m = S.market, sd = S.sum.days, parts = mk === 'all' ? ['tw', 'otc'] : [mk];
+    // 個股資料混有少數休市日；官方合計涵蓋的期間內，以官方有資料的日子為準
+    const off = Object.keys(sd).sort(), lo = off[0], hi = off[off.length - 1];
+    const dates = [...new Set([...S.dates.slice(0, S.lastPx + 1).filter((d) => !off.length || d < lo || d > hi), ...off])].sort();
+    const r = { dates, idx: [], chg: [], turn: [], f: [], i: [], d: [], t: [], a: [], ac: [], m: [], s: [], sc: [], est: [] };
+    // 所選市場都公布了才加總，避免只有上市就當成全市場
+    const add = (o, get) => o && parts.every((p) => o[p]) ? parts.reduce((s, p) => s + get(o[p]), 0) : null;
+    for (const d of dates) {
+      const x = sd[d] || {}, k = S.idx[d], ix = x.idx || [];
+      r.idx.push(ix[0] ?? (k !== undefined ? m.taiex[k] : null));
+      r.chg.push(ix[1] ?? null); r.turn.push(ix[2] ?? null);
+      const est = mk === 'all' && k !== undefined && !(x.inst && parts.every((p) => x.inst[p]));
+      for (const w of ['f', 'i', 'd']) r[w].push(est ? m[w][k] : add(x.inst, (v) => v[w][0] - v[w][1]));
+      const n = r.f.length - 1;
+      r.t.push(isNum(r.f[n]) ? r.f[n] + r.i[n] + r.d[n] : null);
+      r.est.push(est && isNum(r.f[n]));
+      r.a.push(add(x.mg, (v) => v.a[0])); r.ac.push(add(x.mg, (v) => v.a[1]));
+      r.m.push(add(x.mg, (v) => v.m[0]));
+      r.s.push(add(x.mg, (v) => v.s[0])); r.sc.push(add(x.mg, (v) => v.s[1]));
+    }
+    return r;
+  }
+  const lastNum = (a) => { let j = a.length - 1; while (j >= 0 && !isNum(a[j])) j--; return j; };
+  const kpiHtml = (k) => k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
 
   function renderOverview() {
-    const m = S.market, j = S.lastPx, d = S.dates[j];
-    $('ovDate').textContent = fmtD(d);
-    const tx = m.taiex[j], txp = m.taiex[j - 1];
-    const k = [
-      { k: '外資買賣超', v: sgn(m.f[j], 1) + ' 億', c: cls(m.f[j]), s: `5 日 ${sgn(win(m.f, j, 5), 1)} 億` },
-      { k: '投信買賣超', v: sgn(m.i[j], 1) + ' 億', c: cls(m.i[j]), s: `5 日 ${sgn(win(m.i, j, 5), 1)} 億` },
-      { k: '自營商買賣超', v: sgn(m.d[j], 1) + ' 億', c: cls(m.d[j]), s: `5 日 ${sgn(win(m.d, j, 5), 1)} 億` },
-      { k: '三大法人合計', v: sgn(m.f[j] + m.i[j] + m.d[j], 1) + ' 億', c: cls(m.f[j] + m.i[j] + m.d[j]), s: `20 日 ${sgn(win(m.f, j, 20) + win(m.i, j, 20) + win(m.d, j, 20), 0)} 億` },
-    ];
-    if (isNum(tx)) k.unshift({ k: '加權指數', v: fmt(tx, 2), c: cls(tx - txp), s: isNum(txp) ? `${sgn(tx - txp, 2)}（${pct(tx / txp - 1)}）` : '' });
-    if (isNum(m.adv[j])) k.push({ k: '上漲／下跌家數', v: `<span class="up">${m.adv[j]}</span><span class="muted">/</span><span class="down">${m.dec[j]}</span>`, c: '', s: '上市＋上櫃' });
-    $('ovKpis').innerHTML = k.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
-    safe('chMarket', renderMarketChart); safe('chCum', renderCum); safe('chInd', renderInd);
+    const pj = S.lastPx;
+    document.querySelectorAll('#tab-overview .px-date').forEach((el) => { el.textContent = `資料日 ${fmtDs(S.dates[pj])}`; });
+    renderSummary();
+    safe('chInd', renderInd);
     safe('rankBuy', renderRank); safe('streakTbl', renderStreak); safe('waveTbl', renderWaveLatest);
   }
 
+  // 最上方的概況與大盤圖；切換上市／上櫃時只重畫這些
+  function renderSummary() {
+    const m = S.market, r = ov.r = marketSeries(ov.mk), j = lastNum(r.t);
+    const where = { all: '上市＋上櫃', tw: '上市', otc: '上櫃' }[ov.mk];
+    $('ovDate').textContent = fmtD(r.dates[lastNum(r.idx)]);
+    $('sumInstDate').textContent = j >= 0 ? `資料日 ${fmtD(r.dates[j])}${r.est[j] ? '（估算）' : ''}` : '';
+    const who = (w, name) => ({ k: name, v: sgn(r[w][j], 1) + ' 億', c: cls(r[w][j]), s: `5 日 ${sgn(win(r[w], j, 5), 1)} 億` });
+    const k = [who('f', '外資買賣超'), who('i', '投信買賣超'), who('d', '自營商買賣超'),
+      Object.assign(who('t', '三大法人合計'), { s: `20 日 ${sgn(win(r.t, j, 20), 0)} 億` })];
+    const q = lastNum(r.idx);
+    if (q >= 0) {
+      const chg = isNum(r.chg[q]) ? r.chg[q] : r.idx[q] - r.idx[q - 1];
+      k.unshift({ k: `加權指數 ${fmtDs(r.dates[q])}`, v: fmt(r.idx[q], 2), c: cls(chg),
+        s: isNum(chg) ? `${sgn(chg, 2)}（${pct(chg / (r.idx[q] - chg))}）${isNum(r.turn[q]) ? ` · 成交 ${fmt(r.turn[q])} 億` : ''}` : '' });
+    }
+    if (isNum(m.adv[S.lastPx])) k.push({ k: `上漲／下跌家數 ${fmtDs(S.dates[S.lastPx])}`, v: `<span class="up">${m.adv[S.lastPx]}</span><span class="muted">/</span><span class="down">${m.dec[S.lastPx]}</span>`, c: '', s: '上市＋上櫃' });
+    $('ovKpis').innerHTML = kpiHtml(k);
+
+    const g = lastNum(r.a);
+    $('sumMargin').hidden = $('mgCharts').hidden = g < 0;
+    if (g >= 0) {
+      const late = j > g ? `；${fmtDs(r.dates[j])} 的晚上公布後更新` : '';
+      $('sumMgDate').textContent = `資料日 ${fmtD(r.dates[g])}${late}`;
+      const ratio = (n) => r.s[n] / r.m[n];
+      const prev = g > 0 && isNum(r.m[g - 1]) ? ratio(g) - ratio(g - 1) : NaN;
+      $('mgKpis').innerHTML = kpiHtml([
+        { k: '融資餘額', v: fmt(r.a[g], 1) + ' 億', c: '', s: `${fmt(r.m[g] / 1e4, 1)} 萬張` },
+        { k: '融資增減', v: sgn(r.ac[g], 1) + ' 億', c: cls(r.ac[g]), s: `5 日 ${sgn(win(r.ac, g, 5), 1)} 億` },
+        { k: '融券餘額', v: fmt(r.s[g] / 1e4, 2) + ' 萬張', c: '', s: where },
+        { k: '融券增減', v: sgn(r.sc[g]) + ' 張', c: cls(r.sc[g]), s: `5 日 ${sgn(win(r.sc, g, 5))} 張` },
+        { k: '券資比', v: (ratio(g) * 100).toFixed(2) + '%', c: '', s: isNum(prev) ? `前日 ${(ratio(g - 1) * 100).toFixed(2)}%` : '融券餘額 ÷ 融資餘額（張）' },
+      ]);
+    }
+    renderFlowCharts();
+  }
+
+  function renderFlowCharts() {
+    const est = ov.r.est.filter(Boolean).length;
+    $('flowNote').textContent = `單位：億元，官方公布金額（${{ all: '上市＋上櫃', tw: '上市', otc: '上櫃' }[ov.mk]}）${est ? `；其中 ${est} 天以買賣超股數 × 收盤價估算` : ''}`;
+    safe('chMarket', renderMarketChart); safe('chCum', renderCum);
+    if (!$('mgCharts').hidden) {
+      safe('chMargin', () => renderBalance('chMargin', '融資', 'a', 'ac', 1, 1, '億'));
+      safe('chShort', () => renderBalance('chShort', '融券', 's', 'sc', 1e4, 2, '萬張'));
+    }
+  }
+
+  // 上：餘額線；下：每日增減
+  function renderBalance(id, name, bal, chg, unit, nd, u) {
+    const b = base(), r = ov.r, N = lastNum(r[bal]) + 1, s = ov.n ? Math.max(0, N - ov.n) : 0;
+    const v = (a) => a.slice(s, N).map((x) => isNum(x) ? +(x / unit).toFixed(nd + 1) : null);
+    const x = r.dates.slice(s, N).map(fmtD), color = css('--sb-accent');
+    chart(id).setOption({
+      textStyle: b.textStyle,
+      tooltip: Object.assign(b.tooltip, { valueFormatter: (y) => isNum(y) ? `${fmt(y, nd)} ${u}` : '—' }),
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      grid: [{ left: 56, right: 16, top: 28, height: '42%' }, { left: 56, right: 16, top: '66%', bottom: 28 }],
+      xAxis: [xCat(b, x, 0, false), xCat(b, x, 1)],
+      yAxis: [yVal(b, 0, { name: '餘額', splitNumber: 3 }), yVal(b, 1, { scale: false, name: '增減', splitNumber: 2 })],
+      series: [
+        { name: `${name}餘額`, type: 'line', data: v(r[bal]), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color }, itemStyle: { color } },
+        { name: `${name}增減`, type: 'bar', xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 14, itemStyle: { color: (p) => p.value >= 0 ? css('--sb-up') : css('--sb-down') }, data: v(r[chg]) },
+      ],
+    }, true);
+  }
+
   function renderMarketChart() {
-    const b = base(), m = S.market, N = S.lastPx + 1;
-    const x = S.dates.slice(0, N).map(fmtD);
-    const hasTx = m.taiex.some(isNum);
-    const idxData = (hasTx ? m.taiex : m.etf0050).slice(0, N);
+    const b = base(), m = ov.r, N = Math.max(lastNum(m.t), lastNum(m.idx)) + 1;
+    const x = m.dates.slice(0, N).map(fmtD);
     const bar = (k, name) => ({
       name, type: 'bar', stack: 'flow', xAxisIndex: 1, yAxisIndex: 1, data: m[k].slice(0, N),
       itemStyle: { color: seriesColor[k](), borderColor: css('--sb-surface'), borderWidth: 0.5 }, barMaxWidth: 14, emphasis: { focus: 'series' },
@@ -195,18 +280,18 @@
       legend: Object.assign(b.legend, { data: ['外資', '投信', '自營'], right: 8 }),
       grid: [{ left: 56, right: 16, top: 30, height: '30%' }, { left: 56, right: 16, top: '46%', bottom: 56 }],
       xAxis: [xCat(b, x, 0, false), xCat(b, x, 1)],
-      yAxis: [yVal(b, 0, { name: hasTx ? '加權指數' : '0050', splitNumber: 3 }), yVal(b, 1, { scale: false, name: '億元' })],
+      yAxis: [yVal(b, 0, { name: '加權指數', splitNumber: 3 }), yVal(b, 1, { scale: false, name: '億元' })],
       dataZoom: [{ type: 'inside', xAxisIndex: [0, 1], start: rangeStart(ov.n, N), end: 100 },
                  { type: 'slider', xAxisIndex: [0, 1], start: rangeStart(ov.n, N), end: 100, height: 18, bottom: 8, borderColor: b.border, textStyle: { color: b.text2 } }],
       series: [
-        { name: hasTx ? '加權指數' : '0050', type: 'line', data: idxData, showSymbol: false, lineStyle: { width: 2, color: b.text }, itemStyle: { color: b.text }, connectNulls: true },
+        { name: '加權指數', type: 'line', data: m.idx.slice(0, N), showSymbol: false, lineStyle: { width: 2, color: b.text }, itemStyle: { color: b.text }, connectNulls: true },
         bar('f', '外資'), bar('i', '投信'), bar('d', '自營'),
       ],
     }, true);
   }
 
   function renderCum() {
-    const b = base(), m = S.market, N = S.lastPx + 1;
+    const b = base(), m = ov.r, N = lastNum(m.t) + 1;
     const s = ov.n ? Math.max(0, N - ov.n) : 0;
     const cum = (a) => { let t = 0; return a.slice(s, N).map((v) => (t += isNum(v) ? v : 0, +t.toFixed(2))); };
     const line = (k, name) => ({ name, type: 'line', data: cum(m[k]), showSymbol: false, lineStyle: { width: 2, color: seriesColor[k]() }, itemStyle: { color: seriesColor[k]() },
@@ -214,7 +299,7 @@
     chart('chCum').setOption({
       textStyle: b.textStyle, tooltip: Object.assign(b.tooltip, { valueFormatter: (v) => fmt(v, 1) + ' 億' }),
       legend: b.legend, grid: { left: 56, right: 48, top: 30, bottom: 28 },
-      xAxis: xCat(b, S.dates.slice(s, N).map(fmtD)),
+      xAxis: xCat(b, m.dates.slice(s, N).map(fmtD)),
       yAxis: yVal(b, 0, { scale: false }),
       series: [line('f', '外資'), line('i', '投信'), line('d', '自營')],
     }, true);
@@ -1283,7 +1368,7 @@
       catch (e) { $('boBody').hidden = true; $('boPending').hidden = false; $('boPending').innerHTML = '<div class="empty">起漲訊號還沒產生（breakout.json）。排程跑過一次後就會出現。</div>'; return; }
     }
     const D = S.bo, M = D.meta;
-    $('boAsof').textContent = `資料至 ${fmtD(M.last)}`;
+    $('boAsof').textContent = `個股資料至 ${fmtD(M.last)}`;
     $('boMkt').className = 'note' + (M.mkt_up ? '' : ' warn');
     $('boMkt').innerHTML = `加權指數 ${fmt(M.tx)}，60 日均線 ${fmt(M.tx_ma)}：` + (M.mkt_up ? '<b>大盤在均線之上</b>，符合回測中突破較有效的環境。' : '<b>⚠️ 大盤在均線之下</b>，過去在這種環境突破，之後跌 10% 的機率明顯較高，名單請保守看待。');
     const tags = (x) => x.by.length ? x.by.map(([r, sub]) => `<span class="rtag">${esc(r)}・${esc(sub)}</span>`).join('') : '<span class="muted small">沒有</span>';
@@ -1667,7 +1752,8 @@
   }
 
   function bind() {
-    seg('ovRange', (d) => { ov.n = +d.n; safe('chMarket', renderMarketChart); safe('chCum', renderCum); });
+    seg('ovRange', (d) => { ov.n = +d.n; renderFlowCharts(); });
+    seg('sumMk', (d) => { ov.mk = d.k; renderSummary(); });
     seg('indDays', (d) => { ov.indN = +d.n; renderInd(); });
     seg('rankWho', (d) => { ov.who = d.k; renderRank(); });
     seg('rankDays', (d) => { ov.days = +d.n; renderRank(); });
@@ -1723,7 +1809,7 @@
 
   load().then(() => {
     const u = new Date(S.meta.updated);
-    $('updated').textContent = `資料至 ${fmtD(S.dates[S.N - 1])} · 更新 ${u.toLocaleString('zh-TW', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
+    $('updated').textContent = `個股資料至 ${fmtD(S.dates[S.N - 1])} · 更新 ${u.toLocaleString('zh-TW', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
     $('loading').hidden = true; $('main').hidden = false;
     bind(); route();
   }).catch((e) => {

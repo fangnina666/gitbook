@@ -10,6 +10,7 @@ GitHub 的 schedule 常延遲好幾小時、偶爾整次跳過，所以各 repo 
         └─ 兩者都到齊 → WaveScore（stock_wave_score wave_score.yml）
                           └─ 綜合推薦（combined_main.yml，由 workflow_run 自動接上）
   美股（美東交易日收盤後 20 分鐘）：us_report.yml
+  大盤籌碼概況（gitbook summary.yml）：三大法人金額 15:05 後、融資融券 20:30 後，官方一公布就更新
   任何一份新報告出現 → gitbook 同步（main.yml）；WaveScore 完成 → 儀表板（dashboard.yml）
 
 每次觸發前都先確認：產出還沒有、該 workflow 沒有正在跑、距上次觸發已過冷卻時間，
@@ -45,12 +46,14 @@ WORK = Path(os.environ.get("CONDUCTOR_WORK", "/tmp/conductor"))
 T86_READY_AT = time(16, 40)      # 證交所 T86 一般 15:00～16:30 公布
 BROKER_READY_AT = time(18, 0)    # 富邦分點資料
 WAVE_FORCE_AT = time(5, 0)       # 隔天 05:00 後 T86 還沒到，也先跑 WaveScore 趕 06:30
+INST_READY_AT = time(15, 5)      # 三大法人買賣金額合計（BFI82U）約 15:10 公布
+MARGIN_READY_AT = time(20, 30)   # 融資融券合計約 21:00 後公布，時間不固定
 US_DELAY = timedelta(minutes=20)
 
 COOLDOWN = {  # 分鐘：同一個 workflow 兩次觸發的最短間隔
-    "t86": 40, "broker": 40, "wave": 30, "combined": 30, "us": 40, "sync": 8, "dashboard": 30,
+    "t86": 40, "broker": 40, "wave": 30, "combined": 30, "us": 40, "sync": 8, "dashboard": 30, "summary": 8,
 }
-MAX_PER_RUN = {"sync": 8, "dashboard": 3}
+MAX_PER_RUN = {"sync": 8, "dashboard": 3, "summary": 12}
 
 WF = {
     "t86": ("stock_legal_info", "t86.yml"),
@@ -60,6 +63,7 @@ WF = {
     "combined": ("stock_wave_score", "combined_main.yml"),
     "sync": ("gitbook", "main.yml"),
     "dashboard": ("gitbook", "dashboard.yml"),
+    "summary": ("gitbook", "summary.yml"),
 }
 
 dispatched: dict[str, int] = {}
@@ -239,6 +243,17 @@ def twse_t86_ready(d: date) -> bool | None:
         return None
 
 
+def twse_published(path: str) -> bool:
+    """證交所某張表是否已公布（查詢失敗當作還沒，下一輪再問）。"""
+    try:
+        j = http_json(f"https://www.twse.com.tw/rwd/zh/{path}&response=json")
+        rows = j.get("data") or (j.get("tables") or [{}])[0].get("data") or []
+        # 最後一列是合計；整列都是 0 代表表格先開了、數字還沒進來
+        return j.get("stat") == "OK" and bool(rows) and any(re.search(r"[1-9]", str(x)) for x in rows[-1][1:])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def last_us_close(now: datetime) -> datetime | None:
     d = now.astimezone(NY).date()
     for _ in range(8):
@@ -252,8 +267,9 @@ def last_us_close(now: datetime) -> datetime | None:
 def next_events(now: datetime) -> list[datetime]:
     t = now.astimezone(TPE)
     ev = []
-    if t.weekday() < 5 and t.time() < T86_READY_AT:
-        ev.append(datetime.combine(t.date(), T86_READY_AT, TPE))
+    for at in (INST_READY_AT, T86_READY_AT, MARGIN_READY_AT):
+        if t.weekday() < 5 and t.time() < at:
+            ev.append(datetime.combine(t.date(), at, TPE))
     d = now.astimezone(NY).date()
     for i in range(0, 5):
         dd = d + timedelta(i)
@@ -264,6 +280,37 @@ def next_events(now: datetime) -> list[datetime]:
     return ev
 
 
+# ---------------------------------------------------------------- 大盤籌碼概況
+def step_summary(book: Repo, now: datetime) -> bool:
+    """法人金額、融資融券合計一公布就更新；回傳「目前該有的是否都有了」。"""
+    t = now.astimezone(TPE)
+    if t.weekday() < 5 and t.time() >= INST_READY_AT:
+        d = t.date()
+        days = twse_trading_days(d.replace(day=1))
+        if t.time() >= time(17, 0) and days is not None and d not in days:
+            return True  # 今天休市
+    else:
+        d = tw_target(now)
+    ds = f"{d:%Y%m%d}"
+    try:
+        have = json.loads(book.show("dashboard/data/summary.json") or "{}").get("days", {}).get(ds, {})
+    except json.JSONDecodeError:
+        have = {}
+    want = {"inst": ("法人買賣金額", f"fund/BFI82U?type=day&dayDate={ds}")}
+    if d != t.date() or t.time() >= MARGIN_READY_AT:
+        want["mg"] = ("融資融券", f"marginTrading/MI_MARGN?date={ds}&selectType=MS")
+    lack = [k for k in want if not {"tw", "otc"} <= set(have.get(k, {}))]
+    if not lack:
+        return True
+    # 上市已經有、只缺上櫃時不用再問證交所
+    ready = [want[k][0] for k in lack if "tw" in have.get(k, {}) or twse_published(want[k][1])]
+    if ready:
+        trigger("summary", f"{ds} {'、'.join(ready)}已公布")
+    else:
+        log(f"{ds} {'、'.join(want[k][0] for k in lack)}尚未公布")
+    return False
+
+
 # ---------------------------------------------------------------- 一輪檢查
 def step(repos: dict[str, Repo]) -> bool:
     """檢查一輪並觸發該跑的；回傳「目前該完成的是否都完成了」。"""
@@ -272,6 +319,11 @@ def step(repos: dict[str, Repo]) -> bool:
     legal, daily, wave, book = (repos[k] for k in ("stock_legal_info", "stock_daily", "stock_wave_score", "gitbook"))
     now = now_utc()
     tnow = now.astimezone(TPE)
+    try:
+        summary_done = step_summary(book, now)
+    except Exception as e:  # noqa: BLE001  概況失敗不影響其他報告
+        log(f"大盤籌碼概況檢查失敗：{e!r}")
+        summary_done = False
     D = tw_target(now)
     ds = f"{D:%Y%m%d}"
     is_today = D == tnow.date()
@@ -355,7 +407,7 @@ def step(repos: dict[str, Repo]) -> bool:
             trigger("dashboard", f"儀表板還沒有 {ds} 的 WaveScore")
 
     tw_done = t86_done and broker_done and wave_done and combined_done and not missing and dash_done
-    return tw_done and us_done
+    return tw_done and us_done and summary_done
 
 
 def check_token() -> bool:

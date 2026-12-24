@@ -533,7 +533,7 @@
     ];
     $('stKpis').innerHTML = kp.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
 
-    renderFund(c);
+    renderFund(c); renderStockFactors(c);
 
     // 圖：股價／各報告點名時間軸／每日買賣超／累積買賣超
     const b = base(), x = S.dates.map(fmtD);
@@ -2002,10 +2002,103 @@
     });
   }
 
+  // ================================================================ 因子分數（factors.json，build/build_factors.py）
+  const FA_VIEWS = {
+    總覽: ['市值分類', '市值_億', '收盤價', '綜合動能百分位', '綜合低波百分位', '綜合價值百分位', '綜合品質百分位', '股利百分位', '綜合成長百分位', '市值百分位'],
+    動能: ['收盤價', '月線上下', '季線上下', '年線上下', 'MA20', 'MA60', 'MA240', 'MTM20', 'MTM60', '綜合動能百分位', /^動能_/],
+    低波: ['收盤價', '綜合低波百分位', /^低波_/],
+    價值: ['收盤價', '綜合價值百分位', /^價值_/],
+    品質: ['綜合品質百分位', /^品質_/],
+    股利: ['收盤價', '股利_殖利率', '股利百分位'],
+    成長: ['綜合成長百分位', /^成長_/],
+    市值與量: ['市值分類', '市值_億', '市值百分位', '近20日均成交張數', '收盤價'],
+    全部: [/^(?!日期|股票代號|資料修改時間)/],
+  };
+  const FA_MAIN = { 總覽: '市值_億', 股利: '股利百分位', 市值與量: '市值_億', 全部: '市值_億' };
+  const FA_KEYS = [['動能', '綜合動能百分位'], ['低波', '綜合低波百分位'], ['價值', '綜合價值百分位'], ['品質', '綜合品質百分位'], ['股利', '股利百分位'], ['成長', '綜合成長百分位'], ['市值', '市值百分位']];
+  const FA_PCT = /^(動能_BIAS20|動能_MTM60\/MA60|品質_(ROE|ROIC|營業現金流量比率|負債權益比)|股利_殖利率|成長_.*(成長率|IGR))$/;
+  const fa = { view: '總覽', sort: '市值_億', dir: -1, page: 0, size: 50 };
+
+  function loadFactors() {
+    if (!S.fac) S.fac = getJSON('factors.json').then((D) => {
+      D.i = Object.fromEntries(D.cols.map((c, i) => [c, i]));
+      D.by = Object.fromEntries(D.rows.map((r) => [r[D.i['股票代號']], r]));
+      return D;
+    }).catch(() => { S.fac = null; return null; });
+    return S.fac;
+  }
+  // 百分位底色：越高越深，文字顏色不變以維持可讀性
+  const faHeat = (v) => `<span class="fa-p" style="--p:${Math.round(Math.max(0, v - 50) * .9)}%">${Math.round(v)}</span>`;
+  function faCell(c, v) {
+    if (v == null) return '<span class="muted">—</span>';
+    if (/百分位$/.test(c)) return faHeat(v);
+    if (/線上下$/.test(c)) return `<span class="${v === '上' ? 'up' : v === '下' ? 'down' : ''}">${v}</span>`;
+    if (typeof v === 'string') return esc(v);
+    if (FA_PCT.test(c)) return `${fmt(v, 1)}%`;
+    return fmt(v, c === '市值_億' ? 1 : c === '近20日均成交張數' ? 0 : 2);
+  }
+  const faHead = (c) => c === '股利百分位' || c === '市值百分位' ? c : c.replace(/^(動能|低波|價值|品質|成長|股利)_/, '');
+  const faCols = (D) => FA_VIEWS[fa.view].flatMap((k) => typeof k === 'string' ? [k] : D.cols.filter((c) => k.test(c)));
+
+  function faRows(D) {
+    const I = D.i, q = $('faQ').value.trim(), size = $('faSize').value, ind = $('faInd').value, vol = +$('faVol').value, k = I[fa.sort];
+    return D.rows.filter((r) => (!q || r[I['股票代號']].startsWith(q) || r[I['股票代號名']].includes(q)) && (!size || r[I['市值分類']] === size)
+      && (!ind || indOf(r[I['股票代號']]) === ind) && (!vol || r[I['近20日均成交張數']] >= vol))
+      .sort((a, b) => (a[k] == null) - (b[k] == null) || (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * fa.dir);
+  }
+  async function renderFactors() {
+    const D = await loadFactors();
+    $('faBody').hidden = !D; $('faPending').hidden = !!D;
+    if (!D) { $('faPending').innerHTML = '<div class="empty">因子分數還沒產生（factors.json）。排程跑過一次後就會出現。</div>'; return; }
+    const I = D.i;
+    $('faAsof').textContent = `資料至 ${fmtD(D.date)} · 財報 ${D.quarter}`;
+    if (!$('faView').children.length) {
+      $('faView').innerHTML = Object.keys(FA_VIEWS).map((v) => `<button data-v="${v}" class="${v === fa.view ? 'on' : ''}">${v}</button>`).join('');
+      const inds = [...new Set(D.rows.map((r) => indOf(r[I['股票代號']])).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+      $('faInd').innerHTML = '<option value="">全部產業</option>' + inds.map((x) => `<option>${esc(x)}</option>`).join('');
+      $('faFormula').innerHTML = '<b>各欄公式</b>：<ul>' + Object.entries(D.formula).map(([k, v]) => `<li><b>${esc(k.replace('_', ' '))}</b>：${esc(v)}</li>`).join('') + '</ul>';
+    }
+    const cols = faCols(D), rows = faRows(D), pages = Math.max(1, Math.ceil(rows.length / fa.size));
+    fa.page = Math.min(fa.page, pages - 1);
+    const arrow = (c) => c === fa.sort ? (fa.dir < 0 ? ' ▼' : ' ▲') : '';
+    $('faCount').textContent = `${fmt(rows.length)} 檔`;
+    $('faTable').innerHTML = rows.length ? `<table><thead><tr>${['股票代號', ...cols].map((c) => `<th class="sortable ${c === '股票代號' ? 'l' : ''}" data-c="${esc(c)}">${c === '股票代號' ? '股票' : esc(faHead(c))}${arrow(c)}</th>`).join('')}</tr></thead><tbody>`
+      + rows.slice(fa.page * fa.size, (fa.page + 1) * fa.size).map((r) => `<tr><td class="l"><a class="stk" href="#stock/${r[I['股票代號']]}">${r[I['股票代號']]} ${esc(r[I['股票代號名']])}</a></td>${cols.map((c) => `<td>${faCell(c, r[I[c]])}</td>`).join('')}</tr>`).join('') + '</tbody></table>'
+      : '<div class="empty">沒有符合條件的股票</div>';
+    $('faPager').innerHTML = pages > 1 ? `<button class="btn small" data-p="-1" ${fa.page ? '' : 'disabled'}>上一頁</button><span class="muted small">${fa.page + 1}／${pages}</span><button class="btn small" data-p="1" ${fa.page < pages - 1 ? '' : 'disabled'}>下一頁</button>` : '';
+  }
+  async function renderStockFactors(c) {
+    const D = await loadFactors();
+    if (stS.code !== c) return;
+    const r = D && D.by[c];
+    $('stFacNote').innerHTML = r ? `資料日 ${fmtD(D.date)} · <a href="#factors">看全部股票</a>` : '';
+    $('stFac').innerHTML = r ? FA_KEYS.map(([n, k]) => { const v = r[D.i[k]]; return `<div class="rot-bar fa-bar"><span>${n}</span><i><u style="width:${v ?? 0}%"></u></i><b>${v == null ? '—' : Math.round(v)}</b></div>`; }).join('')
+      + '<p class="muted small">全市場百分位，越高越好。</p>' : '<div class="empty">沒有這檔的因子分數</div>';
+  }
+  function bindFactors() {
+    const again = () => { fa.page = 0; renderFactors(); };
+    seg('faView', (d) => { fa.view = d.v; fa.sort = FA_MAIN[d.v] || `綜合${d.v}百分位`; fa.dir = -1; again(); });
+    ['faSize', 'faInd', 'faVol'].forEach((id) => $(id).addEventListener('change', again));
+    $('faQ').addEventListener('input', again);
+    $('faTable').addEventListener('click', (e) => {
+      const th = e.target.closest('th.sortable'); if (!th) return;
+      const c = th.dataset.c;
+      if (fa.sort === c) fa.dir = -fa.dir; else { fa.sort = c; fa.dir = c === '股票代號' ? 1 : -1; }
+      again();
+    });
+    $('faPager').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { fa.page += +b.dataset.p; renderFactors(); } });
+    $('faCsv').addEventListener('click', async () => {
+      const D = await loadFactors(); if (!D) return;
+      const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const blob = new Blob(['\ufeff' + [D.cols, ...faRows(D)].map((r) => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `個股因子分數_${D.date}.csv`; a.click();
+    });
+  }
+
   function route() {
     const h = location.hash.replace(/^#/, '') || 'overview';
     const [tab, arg] = h.split('/');
-    const t = ['overview', 'select', 'stock', 'backtest', 'reports', 'v2', 'breakout', 'industry'].includes(tab) ? tab : 'overview';
+    const t = ['overview', 'select', 'stock', 'backtest', 'reports', 'v2', 'breakout', 'industry', 'factors'].includes(tab) ? tab : 'overview';
     document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + t));
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === t));
     if (t === 'overview' && current !== 'overview') renderOverview();
@@ -2015,6 +2108,7 @@
     if (t === 'v2') renderV2().then(() => Object.values(charts).forEach((c) => c.resize()));
     if (t === 'select') renderSelect();
     if (t === 'breakout') renderBreakout();
+    if (t === 'factors') renderFactors();
     if (t === 'industry') renderIndTab().then(() => Object.values(charts).forEach((c) => c.resize()));
     current = t;
     setTimeout(() => Object.values(charts).forEach((c) => c.resize()), 0);
@@ -2038,6 +2132,7 @@
     if (current === 'select') renderSelect();
     if (current === 'breakout') renderBreakout();
     if (current === 'industry') renderIndTab();
+    if (current === 'factors') renderFactors();
   }
 
   function bind() {
@@ -2079,7 +2174,7 @@
     seg('rpMarket', (d) => { rp.mk = d.k; renderReports(); });
     seg('rpH', (d) => { rp.h = d.h; renderReports(); });
     seg('v2H', (d) => { v2.h = d.h; renderV2(); });
-    bindIndustry(); bindRotation();
+    bindIndustry(); bindRotation(); bindFactors();
     $('rpCurveSel').addEventListener('change', (e) => { rp.curve = e.target.value; renderRpCurve(S.picks.markets[rp.mk]); });
     $('rpOnlyPass').addEventListener('change', () => renderRpToday(S.picks.markets[rp.mk]));
     $('rpRecentSel').addEventListener('change', (e) => { rp.recentR = e.target.value; rp.page = 0; renderRpRecent(S.picks.markets[rp.mk]); });

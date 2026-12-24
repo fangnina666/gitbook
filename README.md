@@ -8,3 +8,4 @@
 
 - [市場總覽、個股分析、訊號回測](https://fangnina666.github.io/gitbook/dashboard/)
 - [報告回測與預測](https://fangnina666.github.io/gitbook/dashboard/#reports)：每份報告點名的股票之後 1／5／20 日的實際表現、資金曲線，以及最新一期選股的統計預測分數（非投資建議）
+- [因子分數](https://fangnina666.github.io/gitbook/dashboard/#factors)：每檔個股的動能、低波、價值、品質、股利、成長百分位，每天更新，可下載 CSV；歷史每天一份在 `dashboard/data/factors/`

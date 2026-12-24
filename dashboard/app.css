@@ -326,3 +326,13 @@ td a.stk { font-weight: 600; }
 .rot-st.st5 { --c: var(--sb-accent); }
 @media (max-width: 1000px) { .rot-main { grid-template-columns: minmax(0, 1fr); } .rot-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 860px) { .chart.rot-map { height: 420px; } .rot-card { padding: 10px 12px; } .rot-cards { gap: 8px; } }
+
+/* ---------- 因子分數 ---------- */
+.fa-seg { flex-wrap: wrap; border-radius: 14px; }
+.fa-filters { align-items: center; margin-bottom: 10px; }
+.fa-filters input { width: 150px; font-size: 13px; padding: 4px 8px; }
+.fa-tbl th:first-child, .fa-tbl td:first-child { position: sticky; left: 0; z-index: 1; background: var(--sb-surface); border-right: 1px solid var(--sb-border); }
+.fa-tbl th:first-child, .fa-tbl tbody tr:hover td:first-child { background: var(--sb-surface-2); }
+.fa-p { display: inline-block; min-width: 38px; padding: 1px 6px; border-radius: 6px; text-align: right; font-family: var(--sb-mono); background: color-mix(in srgb, var(--sb-accent) var(--p), transparent); }
+.fa-bar { grid-template-columns: 36px minmax(50px, 1fr) 30px; }
+#stFac { margin-top: 4px; }

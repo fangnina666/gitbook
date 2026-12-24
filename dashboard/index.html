@@ -45,6 +45,7 @@
       <a href="#v2" data-tab="v2" role="tab">新版算法 v2</a>
       <a href="#breakout" data-tab="breakout" role="tab">起漲訊號</a>
       <a href="#industry" data-tab="industry" role="tab">產業輪動</a>
+      <a href="#factors" data-tab="factors" role="tab">因子分數</a>
     </nav>
     <div class="right">
       <span id="updated" class="muted small"></span>
@@ -166,6 +167,8 @@
           <div class="kpis tight" id="stHoldKpis"></div>
           <div id="chHold" class="chart short" hidden></div>
           <p class="muted small" id="stHoldFoot"></p>
+          <div class="card-head"><h2>因子分數</h2><span class="muted small" id="stFacNote"></span></div>
+          <div id="stFac"></div>
         </div>
         <div class="card">
           <div class="card-head"><h2>季財報</h2><span class="muted small" id="stFinNote"></span></div>
@@ -612,6 +615,39 @@
           </ul>
         </div>
       </div>
+      </div>
+    </section>
+
+    <!-- ================= 因子分數（獨立資料 factors.json） ================= -->
+    <section id="tab-factors" class="tab" hidden>
+      <div class="section-head"><h1>因子分數 <span id="faAsof" class="muted"></span></h1></div>
+      <div id="faPending" class="card" hidden></div>
+      <div id="faBody">
+        <div class="note small">百分位是全市場排名，0～100，<b>越高代表該因子越好</b>（低波是越穩定、價值是越便宜）。只供查詢比較，沒有回測過，不是買賣訊號。</div>
+        <div class="card">
+          <div class="card-head">
+            <div class="seg small fa-seg" id="faView"></div>
+            <button id="faCsv" class="btn small">下載 CSV（全部欄位）</button>
+          </div>
+          <div class="ctrls fa-filters">
+            <input id="faQ" placeholder="代號或名稱" autocomplete="off" />
+            <select id="faSize" class="sel"><option value="">全部市值</option><option>大型</option><option>中型</option><option>小型</option></select>
+            <select id="faInd" class="sel"></select>
+            <select id="faVol" class="sel"><option value="0">不限成交量</option><option value="500">日均 500 張以上</option><option value="1000">日均 1,000 張以上</option><option value="5000">日均 5,000 張以上</option></select>
+            <span class="muted small" id="faCount"></span>
+          </div>
+          <div id="faTable" class="tbl-wrap fa-tbl"></div>
+          <div id="faPager" class="pager"></div>
+        </div>
+        <div class="card method small">
+          <h2>各欄怎麼算</h2>
+          <ul>
+            <li><b>範圍</b>：上市與上櫃普通股，不含 ETF 與存託憑證。</li>
+            <li><b>綜合百分位</b>：同一類各項百分位等權平均，再在全市場重排一次；可用項目不到兩項的不給分。</li>
+            <li><b>財報</b>：近四季合計，每檔用自己最新一季。均線與 MTM 遇減資、變更面額、除權會調整，純現金除息不調整。</li>
+            <li id="faFormula"></li>
+          </ul>
+        </div>
       </div>
     </section>
 

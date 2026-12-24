@@ -1,0 +1,76 @@
+name: 個股因子分數
+
+# 每檔個股的動能、低波、價值、品質、股利、成長分數 → dashboard/data/factors.json（最新）與 data/factors/（每天一份）。
+# 資料來自 stock_legal_info 的 data/extra 與 data/fundamentals；只供查詢，不影響選股名單。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dashboard/build/build_factors.py'
+      - '.github/workflows/factors.yml'
+  schedule:
+    - cron: '50 14 * * 1-5'   # 台灣 22:50（補充資料與財報爬蟲之後）
+    - cron: '50 23 * * *'     # 台灣 07:50（夜間補充資料有時凌晨才更新）
+    - cron: '10 1 * * 2-6'    # 台灣 09:10（早上 08:30 補漏之後）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: factors
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+          ref: main
+
+      - name: Checkout stock_legal_info（只取補充資料與財報）
+        uses: actions/checkout@v4
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/daily/price/
+            /data/extra/daily/valuation/
+            /data/extra/monthly_revenue/
+            /data/extra/industry.parquet
+            /data/fundamentals/financials/
+            /data/fundamentals/balance/
+            /data/fundamentals/cashflow/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas pyarrow requests
+
+      - name: Build factors
+        run: python dashboard/build/build_factors.py --src _src/stock_legal_info
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/factors.json dashboard/data/factors dashboard/data/raw/exright.csv
+          if git diff --staged --quiet; then
+            echo "No changes"; exit 0
+          fi
+          git commit -q -m "chore(dashboard): update factors $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

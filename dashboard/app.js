@@ -1437,12 +1437,16 @@
     ], rows);
   }
   // 當天點名中因處置而排除的股票；當天傍晚的公告還沒抓到時要說明，避免誤以為已經排除乾淨
+  const dispLateMk = (ck, d) => ['TWSE', 'TPEx'].filter((k) => !ck[k] || ck[k] < `${fmtD(d)} 18:00`);
+  function dispLate(ck = {}, d) {
+    const name = { TWSE: '上市', TPEx: '上櫃' }, late = dispLateMk(ck, d);
+    return late.length ? ` <b>⚠️ ${late.map((k) => `${name[k]}處置公告${ck[k] ? `只更新到 ${ck[k]}` : '還沒有資料'}`).join('、')}</b>，名單可能還有剛被處置的股票，買進前請自行確認。` : '';
+  }
   function seDisposed(M) {
-    const ck = M.disp_checked || {}, name = { TWSE: '上市', TPEx: '上櫃' };
-    const late = Object.keys(name).filter((k) => !ck[k] || ck[k] < `${fmtD(M.last)} 18:00`);
+    const late = dispLateMk(M.disp_checked || {}, M.last);
     const list = (M.disposed || []).map(([c, end]) => `${stkLink(c)}（處置到 ${fmtD(end)}）`).join('、');
     return (list ? `<b>處置中，已排除</b>：${list}。` : late.length ? '' : '這一天的點名中沒有處置股。')
-      + (late.length ? ` <b>⚠️ ${late.map((k) => `${name[k]}處置公告${ck[k] ? `只更新到 ${ck[k]}` : '還沒有資料'}`).join('、')}</b>，名單可能還有剛被處置的股票，買進前請自行確認。` : '');
+      + dispLate(M.disp_checked, M.last);
   }
   // 精選／綜合推薦／綜合推薦主攻並排，大盤在均線上、下分開；完全沒有成績時回傳空字串
   function seCompare(R) {
@@ -2002,6 +2006,102 @@
     });
   }
 
+  // ================================================================ 五階段因子選股（strategies.json，build/build_strategies.py）
+  const sg = { id: 'core', all: false, top: 20 };
+  const SG_FAC = ['品質', '成長', '動能', '價值', '低波', '股利'];
+  function loadStrategies() {
+    if (!S.sg) S.sg = getJSON('strategies.json').then((D) => {
+      D.strategies.forEach((s) => { s.rows = s.rows.map((r) => Object.fromEntries(D.cols.map((c, i) => [c, r[i]]))); });
+      return D;
+    }).catch(() => { S.sg = null; return null; });
+    return S.sg;
+  }
+  const sgStk = (c, n) => `<a class="stk" href="#stock/${c}">${c} ${esc(n)}</a>`;
+  const sgPct = (v) => isNum(v) ? `${fmt(v, 1)}%` : '—';
+  const SG_HEAT = { 過熱: 'hot', 偏高: 'warm', 健康: 'ok', 月線下: 'off' };
+
+  async function renderStrategy() {
+    const D = await loadStrategies();
+    $('sgBody').hidden = !D; $('sgPending').hidden = !!D;
+    if (!D) { $('sgPending').innerHTML = '<div class="empty">名單還沒產生（strategies.json）。排程跑過一次後就會出現。</div>'; return; }
+    const A = D.audit, R = D.regime, all = R.tiers[0], big = R.tiers[1], picks = D.strategies.filter((s) => s.id !== 'large');
+    $('sgAsof').textContent = `資料至 ${fmtD(D.date)}`;
+
+    const uniq = {}; picks.forEach((s) => s.rows.forEach((r) => (uniq[r.股票代號] = r)));
+    const U = Object.values(uniq), safeN = picks.map((s) => s.funnel[3][1]), cnt = (f) => U.filter(f).length;
+    $('sgSteps').innerHTML = [
+      ['sgAudit', '1 資料健檢', `${fmt(A.n)} 檔`, `${A.ncol} 欄，本益比缺值 ${sgPct(A.per_na)}`],
+      ['sgRegime', '2 市場體制', R.state, `${sgPct(all.lines[1])} 的股票站上季線`],
+      ['sgLists', '3 防雷濾網', `剩 ${Math.min(...safeN)}～${Math.max(...safeN)} 檔`, '各策略門檻不同'],
+      ['sgLists', '4 風格計分', `${U.length} 檔入選`, `${picks.length} 份名單，不重複計算`],
+      ['sgLists', '5 風險檢核', `${cnt((r) => r.乖離 === '過熱')} 檔過熱`, `${cnt((r) => r.循環風險 === '循環陷阱')} 檔循環陷阱，${cnt((r) => r.處置到)} 檔處置中`],
+    ].map(([to, k, v, s]) => `<button class="kpi" data-to="${to}"><div class="k">${k}</div><div class="v sm">${v}</div><div class="s">${s}</div></button>`).join('');
+
+    $('sgPick').innerHTML = D.strategies.map((s) => `<button data-v="${s.id}" class="${s.id === sg.id ? 'on' : ''}">${s.name} ${s.rows.length}</button>`).join('');
+    renderSgList(D);
+
+    $('sgTiers').innerHTML = table([
+      { h: '市值分層', l: true, v: (t) => `<b>${t.name}</b>` }, { h: '檔數', v: (t) => fmt(t.n) },
+      ...['站上月線', '站上季線', '站上年線'].map((h, i) => ({ h, v: (t) => sgPct(t.lines[i]) })), { h: '三線都站上', v: (t) => sgPct(t.three) },
+      ...R.factors.map((h, i) => ({ h, v: (t) => faHeat(t.fac[i]) })),
+    ], R.tiers);
+    const best = R.factors.slice(0, 6).map((f, i) => [f, big.fac[i]]).sort((a, b) => b[1] - a[1]);
+    $('sgRead').innerHTML = `<b>目前判讀：${R.state}</b>。全市場 ${sgPct(all.lines[0])} 站上月線、${sgPct(all.lines[1])} 站上季線，三線都站上的只有 ${sgPct(all.three)}。`
+      + `大型股 ${sgPct(big.lines[0])} 站上月線；平均分數最高的是${best[0][0]}（${Math.round(best[0][1])}）和${best[1][0]}（${Math.round(best[1][1])}），最低的是${best[5][0]}（${Math.round(best[5][1])}）。`;
+
+    $('sgCorr').innerHTML = table([{ h: '', l: true, v: (r) => `<b>${r.f}</b>` },
+      ...R.factors.map((h, j) => ({ h, v: (r) => { const v = r.c[j]; return r.i === j ? '<span class="muted">—</span>' : `<span class="fa-p ${v < 0 ? 'neg' : ''}" style="--p:${Math.round(Math.abs(v) * 80)}%">${v.toFixed(2)}</span>`; } }))],
+    R.factors.map((f, i) => ({ f, i, c: R.corr[i] })));
+    const pair = (p) => `${p[0]}×${p[1]}（${p[2].toFixed(2)}）`;
+    $('sgPairs').innerHTML = `<b>重疊較多（0.5 以上）</b>：${R.high.map(pair).join('、') || '沒有'}。同時加重這些因子，等於重複押同一件事。<br><b>互相背離（−0.1 以下）</b>：${R.neg.map(pair).join('、') || '沒有'}。`;
+
+    $('sgKinds').textContent = Object.entries(A.kinds).map(([k, n]) => `${k} ${n} 欄`).join('、');
+    const miss = A.missing.filter((m) => !/百分位$/.test(m[0]) && m[1] >= 3);
+    $('sgNotes').innerHTML = `股票代號重複 ${A.dup} 檔。本益比缺值 <b>${sgPct(A.per_na)}</b>，幾乎都是虧損股，資料裡是空白，不是 −999，篩選時一律當作不通過。沒有配息的占 <b>${sgPct(A.no_div)}</b>。`
+      + `<br>缺值 3% 以上的欄位：${miss.map((m) => `${esc(m[0].replace('_', ' '))} ${sgPct(m[1])}`).join('、')}。`;
+    $('sgRaw').innerHTML = table([{ h: '指標', l: true, v: (r) => esc(r[0].replace('_', ' ')) }, { h: '缺值', v: (r) => sgPct(r[1]) },
+      ...['P10', 'P50', 'P90', 'P99', '最小', '最大'].map((h, i) => ({ h, v: (r) => fmt(r[i + 2], 1) })), { h: '離群檔數', v: (r) => fmt(r[8]) }], A.raw);
+    $('sgAssumed').innerHTML = D.assumed.map((x) => `<li>${esc(x)}</li>`).join('');
+  }
+  function renderSgList(D) {
+    const s = D.strategies.find((x) => x.id === sg.id), pull = s.id === 'pullback';
+    const fresh = s.rows.filter((r) => r.連續天數 === 1), days = S.dates.filter((d) => d >= D.first && d <= D.date).length;
+    const names = (a) => a.map(([c, n]) => sgStk(c, n)).join('、') || '沒有';
+    $('sgInfo').innerHTML = `<p><b>${s.fit}</b>。計分：${Object.entries(s.weights).map(([k, w]) => `${k} ${fmt(w, w % 1 ? 1 : 0)}%`).join('、')}。</p>`
+      + `<div class="sg-funnel"><span>全市場 <b>${fmt(D.audit.n)}</b></span>${s.funnel.map(([t, n]) => `<span>${esc(t)} <b>${fmt(n)}</b></span>`).join('')}</div>`
+      + (s.out ? `<p class="small">和 ${fmtD(D.prev)} 相比，<b>新進</b>：${names(fresh.map((r) => [r.股票代號, r.股票代號名]))}。<b>剔除</b>：${names(s.out)}。</p>` : '')
+      + (pull ? '<div class="note warn small">這份名單都在季線下。先等量縮止穩或站回月線再考慮進場，「右側確認」欄標出目前的狀態。</div>' : '');
+    const rows = s.rows.map((r, i) => ({ ...r, k: i + 1 })).filter((r) => (!$('sgHealthy').checked || r.乖離 === '健康') && (!$('sgNoCycle').checked || !r.循環風險));
+    const show = sg.all ? rows : rows.slice(0, sg.top);
+    $('sgCount').textContent = `${rows.length} 檔`;
+    $('sgTable').innerHTML = table([
+      { h: '股票', l: true, v: (r) => `<span class="muted sg-k">${r.k}</span>${sgStk(r.股票代號, r.股票代號名)}` },
+      { h: '總分', v: (r) => `<b class="mono">${fmt(r.score, 1)}</b>` },
+      { h: '月線乖離', v: (r) => `${isNum(r.動能_BIAS20) ? sgn(r.動能_BIAS20, 1) + '%' : '—'} ${r.乖離 ? `<span class="sg-t ${SG_HEAT[r.乖離]}">${r.乖離}</span>` : ''}` },
+      { h: '風險', l: true, v: (r) => [r.循環風險 && `<span class="sg-t ${r.循環風險 === '循環陷阱' ? 'warm' : 'off'}">${r.循環風險}</span>`, r.處置到 && `<span class="sg-t hot">處置到 ${fmtDs(r.處置到)}</span>`].filter(Boolean).join(' ') || '<span class="muted">—</span>' },
+      ...(pull ? [{ h: '右側確認', l: true, v: (r) => `<span class="sg-t ${r.右側確認 === '等待止穩' ? 'off' : 'ok'}">${r.右側確認}</span>` }] : []),
+      ...SG_FAC.map((h) => ({ h, v: (r) => isNum(r[h]) ? faHeat(r[h]) : '—' })),
+      { h: '本益比', v: (r) => fmt(r.價值_PER, 1) }, { h: 'ROE', v: (r) => sgPct(r.品質_ROE) }, { h: '殖利率', v: (r) => sgPct(r.股利_殖利率) },
+      { h: '市值（億）', v: (r) => fmt(r.市值_億) }, { h: '族群', l: true, v: (r) => esc(r.族群) },
+      { h: '連續入選', v: (r) => `${r.連續天數}${r.連續天數 >= days ? '+' : ''} 天` },
+    ], show, { empty: '沒有符合條件的股票' });
+    $('sgMore').hidden = rows.length <= sg.top;
+    $('sgMore').textContent = sg.all ? `只看前 ${sg.top} 名` : `顯示全部 ${rows.length} 檔`;
+    $('sgDisp').innerHTML = '循環陷阱：景氣循環股在獲利高點時，本益比會很低、ROE 會很高，要搭配產業週期判讀。' + dispLate(D.disp_checked, D.date);
+  }
+  function bindStrategy() {
+    const again = async () => { const D = await loadStrategies(); if (D) renderSgList(D); };
+    seg('sgPick', (d) => { sg.id = d.v; sg.all = false; again(); });
+    ['sgHealthy', 'sgNoCycle'].forEach((id) => $(id).addEventListener('change', again));
+    $('sgMore').addEventListener('click', () => { sg.all = !sg.all; again(); });
+    $('sgSteps').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) $(b.dataset.to).scrollIntoView({ behavior: 'smooth' }); });
+    $('sgCsv').addEventListener('click', async () => {
+      const D = await loadStrategies(); if (!D) return;
+      saveCsv(`因子選股_${D.date}.csv`, [['策略', '排名', ...D.cols.map((c) => c === 'score' ? '綜合分數' : c)],
+        ...D.strategies.flatMap((s) => s.rows.map((r, i) => [s.name, i + 1, ...D.cols.map((c) => r[c])]))]);
+    });
+  }
+
   // ================================================================ 因子分數（factors.json，build/build_factors.py）
   const FA_VIEWS = {
     總覽: ['市值分類', '市值_億', '收盤價', '綜合動能百分位', '綜合低波百分位', '綜合價值百分位', '綜合品質百分位', '股利百分位', '綜合成長百分位', '市值百分位'],
@@ -2089,16 +2189,20 @@
     $('faPager').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { fa.page += +b.dataset.p; renderFactors(); } });
     $('faCsv').addEventListener('click', async () => {
       const D = await loadFactors(); if (!D) return;
-      const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const blob = new Blob(['\ufeff' + [D.cols, ...faRows(D)].map((r) => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `個股因子分數_${D.date}.csv`; a.click();
+      saveCsv(`個股因子分數_${D.date}.csv`, [D.cols, ...faRows(D)]);
     });
+  }
+
+  function saveCsv(name, rows) {
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const blob = new Blob(['\ufeff' + rows.map((r) => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   }
 
   function route() {
     const h = location.hash.replace(/^#/, '') || 'overview';
     const [tab, arg] = h.split('/');
-    const t = ['overview', 'select', 'stock', 'backtest', 'reports', 'v2', 'breakout', 'industry', 'factors'].includes(tab) ? tab : 'overview';
+    const t = ['overview', 'select', 'stock', 'backtest', 'reports', 'v2', 'breakout', 'industry', 'strategy', 'factors'].includes(tab) ? tab : 'overview';
     document.querySelectorAll('.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + t));
     document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === t));
     if (t === 'overview' && current !== 'overview') renderOverview();
@@ -2108,6 +2212,7 @@
     if (t === 'v2') renderV2().then(() => Object.values(charts).forEach((c) => c.resize()));
     if (t === 'select') renderSelect();
     if (t === 'breakout') renderBreakout();
+    if (t === 'strategy') renderStrategy();
     if (t === 'factors') renderFactors();
     if (t === 'industry') renderIndTab().then(() => Object.values(charts).forEach((c) => c.resize()));
     current = t;
@@ -2132,6 +2237,7 @@
     if (current === 'select') renderSelect();
     if (current === 'breakout') renderBreakout();
     if (current === 'industry') renderIndTab();
+    if (current === 'strategy') renderStrategy();
     if (current === 'factors') renderFactors();
   }
 
@@ -2174,7 +2280,7 @@
     seg('rpMarket', (d) => { rp.mk = d.k; renderReports(); });
     seg('rpH', (d) => { rp.h = d.h; renderReports(); });
     seg('v2H', (d) => { v2.h = d.h; renderV2(); });
-    bindIndustry(); bindRotation(); bindFactors();
+    bindIndustry(); bindRotation(); bindStrategy(); bindFactors();
     $('rpCurveSel').addEventListener('change', (e) => { rp.curve = e.target.value; renderRpCurve(S.picks.markets[rp.mk]); });
     $('rpOnlyPass').addEventListener('change', () => renderRpToday(S.picks.markets[rp.mk]));
     $('rpRecentSel').addEventListener('change', (e) => { rp.recentR = e.target.value; rp.page = 0; renderRpRecent(S.picks.markets[rp.mk]); });

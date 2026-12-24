@@ -1,12 +1,14 @@
 name: 個股因子分數
 
 # 每檔個股的動能、低波、價值、品質、股利、成長分數 → dashboard/data/factors.json（最新）與 data/factors/（每天一份）。
+# 接著跑五階段因子選股 → dashboard/data/strategies.json 與 data/strategies/（每天名單）。
 # 資料來自 stock_legal_info 的 data/extra 與 data/fundamentals；只供查詢，不影響選股名單。
 on:
   push:
     branches: [main]
     paths:
       - 'dashboard/build/build_factors.py'
+      - 'dashboard/build/build_strategies.py'
       - '.github/workflows/factors.yml'
   schedule:
     - cron: '50 14 * * 1-5'   # 台灣 22:50（補充資料與財報爬蟲之後）
@@ -45,6 +47,7 @@ jobs:
             /data/extra/daily/valuation/
             /data/extra/monthly_revenue/
             /data/extra/industry.parquet
+            /data/extra/disposal.json
             /data/fundamentals/financials/
             /data/fundamentals/balance/
             /data/fundamentals/cashflow/
@@ -57,13 +60,19 @@ jobs:
         run: pip install -q numpy pandas pyarrow requests
 
       - name: Build factors
+        id: factors
         run: python dashboard/build/build_factors.py --src _src/stock_legal_info
 
+      - name: Build strategies
+        run: python dashboard/build/build_strategies.py --src _src/stock_legal_info
+
       - name: Commit and push
+        if: ${{ !cancelled() && steps.factors.outcome == 'success' }}   # 選股失敗時，因子分數還是要存
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add dashboard/data/factors.json dashboard/data/factors dashboard/data/raw/exright.csv
+          git add dashboard/data/strategies.json dashboard/data/strategies
           if git diff --staged --quiet; then
             echo "No changes"; exit 0
           fi

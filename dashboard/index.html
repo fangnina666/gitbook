@@ -45,6 +45,7 @@
       <a href="#v2" data-tab="v2" role="tab">新版算法 v2</a>
       <a href="#breakout" data-tab="breakout" role="tab">起漲訊號</a>
       <a href="#industry" data-tab="industry" role="tab">產業輪動</a>
+      <a href="#strategy" data-tab="strategy" role="tab">因子選股</a>
       <a href="#factors" data-tab="factors" role="tab">因子分數</a>
     </nav>
     <div class="right">
@@ -615,6 +616,49 @@
           </ul>
         </div>
       </div>
+      </div>
+    </section>
+
+    <!-- ================= 五階段因子選股（獨立資料 strategies.json） ================= -->
+    <section id="tab-strategy" class="tab" hidden>
+      <div class="section-head"><h1>五階段因子選股 <span id="sgAsof" class="muted"></span></h1></div>
+      <div id="sgPending" class="card" hidden></div>
+      <div id="sgBody">
+        <div class="note small">依固定規則每天從全市場篩出名單。<b>這些策略還沒有回測過</b>，名單是研究起點，不是買賣訊號。</div>
+        <div class="sg-steps" id="sgSteps"></div>
+        <div class="card" id="sgLists">
+          <div class="card-head"><h2>階段 3～5：防雷、計分與風險檢核</h2><button id="sgCsv" class="btn small">下載 CSV（全部策略）</button></div>
+          <div class="seg small fa-seg" id="sgPick"></div>
+          <div id="sgInfo"></div>
+          <div class="ctrls fa-filters">
+            <label class="small"><input type="checkbox" id="sgHealthy" /> 只看乖離健康（0%～8%）</label>
+            <label class="small"><input type="checkbox" id="sgNoCycle" /> 隱藏景氣循環股</label>
+            <span class="muted small" id="sgCount"></span>
+          </div>
+          <div id="sgTable" class="tbl-wrap fa-tbl"></div>
+          <div class="pager"><button id="sgMore" class="btn small"></button></div>
+          <p class="muted small" id="sgDisp"></p>
+        </div>
+        <div class="card" id="sgRegime">
+          <div class="card-head"><h2>階段 2：市場體制</h2><span class="muted small">站上均線的檔數比例，與各因子平均百分位</span></div>
+          <div id="sgTiers" class="tbl-wrap fa-tbl"></div>
+          <p id="sgRead"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>階段 2：因子相關性</h2><span class="muted small">兩兩相關係數，藍色越深越重疊，橘色為互相背離</span></div>
+          <div id="sgCorr" class="tbl-wrap fa-tbl sg-corr"></div>
+          <p id="sgPairs"></p>
+        </div>
+        <div class="card" id="sgAudit">
+          <div class="card-head"><h2>階段 1：資料健檢</h2><span class="muted small" id="sgKinds"></span></div>
+          <p id="sgNotes"></p>
+          <div id="sgRaw" class="tbl-wrap fa-tbl"></div>
+          <p class="muted small">離群檔數：低於 P25 − 3 倍四分位距，或高於 P75 + 3 倍四分位距。計分用的是百分位排名，極端值不會把分數拉歪。</p>
+        </div>
+        <div class="card method small">
+          <h2>哪些定義是補上的</h2>
+          <ul id="sgAssumed"></ul>
+        </div>
       </div>
     </section>
 

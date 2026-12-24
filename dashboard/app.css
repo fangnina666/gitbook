@@ -78,7 +78,7 @@ a { color: var(--sb-accent); text-decoration: none; }
 .brand .back { color: var(--sb-heading); }
 .brand .sep { color: var(--sb-text-2); }
 .brand .title { color: var(--sb-accent); }
-.tabs { display: flex; gap: 4px; flex: 1; justify-content: center; }
+.tabs { display: flex; gap: 4px; flex: 1; min-width: 0; justify-content: safe center; overflow-x: auto; scrollbar-width: none; }
 .tabs a {
   padding: 6px clamp(6px, .75vw, 14px); border-radius: 999px; color: var(--sb-text-2); font-weight: 600; white-space: nowrap;
 }
@@ -125,7 +125,7 @@ h3 { font-size: .92rem; margin: 0 0 8px; }
 .kpi .v.up { color: var(--sb-up); } .kpi .v.down { color: var(--sb-down); }
 .kpi .s { font-size: 12px; color: var(--sb-text-2); }
 
-@media (max-width: 1240px) { .right #updated { display: none; } }  /* 分頁變多，窄一點的螢幕先讓位給分頁 */
+@media (max-width: 1500px) { .right #updated { display: none; } }  /* 分頁變多，窄一點的螢幕先讓位給分頁 */
 
 /* ---------- 大盤籌碼概況 ---------- */
 .sum-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
@@ -336,3 +336,22 @@ td a.stk { font-weight: 600; }
 .fa-p { display: inline-block; min-width: 38px; padding: 1px 6px; border-radius: 6px; text-align: right; font-family: var(--sb-mono); background: color-mix(in srgb, var(--sb-accent) var(--p), transparent); }
 .fa-bar { grid-template-columns: 36px minmax(50px, 1fr) 30px; }
 #stFac { margin-top: 4px; }
+
+/* ---------- 五階段因子選股 ---------- */
+.sg-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.sg-steps .kpi { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.sg-steps .kpi:hover { border-color: var(--sb-accent); }
+#sgBody .card { scroll-margin-top: 70px; }
+#sgBody .card p { margin: 10px 0; }
+#sgBody label { display: inline-flex; align-items: center; gap: 5px; }
+#sgBody label input { width: auto; padding: 0; }
+.sg-funnel { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; font-size: 12.5px; color: var(--sb-text-2); }
+.sg-funnel span { padding: 2px 9px; border-radius: 8px; background: var(--sb-surface-2); }
+.sg-funnel b { font-family: var(--sb-mono); color: var(--sb-text); margin-left: 3px; }
+.sg-k { display: inline-block; min-width: 22px; font-family: var(--sb-mono); font-size: 12px; }
+.sg-t { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 12px; font-weight: 600; --c: var(--sb-text-2); color: color-mix(in srgb, var(--c) 70%, var(--sb-text)); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.sg-t.hot { --c: #d92d2d; }
+.sg-t.warm { --c: #f2a600; }
+.sg-t.ok { --c: var(--sb-accent); }
+.fa-p.neg { background: color-mix(in srgb, var(--s-it) var(--p), transparent); }
+@media (max-width: 860px) { .sg-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }

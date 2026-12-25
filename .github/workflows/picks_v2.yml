@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           token: ${{ secrets.token }}
+          ref: main   # 排隊的那一輪改拿最新的 main，不拿觸發時的舊版本
 
       - name: Checkout stock_legal_info（只取補充資料）
         uses: actions/checkout@v4

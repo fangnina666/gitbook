@@ -202,6 +202,12 @@ td a.stk { font-weight: 600; }
 /* ---------- 報告回測與預測 ---------- */
 .note { border-radius: var(--sb-radius); padding: 10px 14px; margin-bottom: 16px; border: 1px solid var(--sb-border); background: var(--sb-surface-2); color: var(--sb-text); }
 .note.warn { background: color-mix(in srgb, #f2a600 12%, var(--sb-surface)); border-color: color-mix(in srgb, #f2a600 40%, var(--sb-border)); }
+.mkt-light { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-bottom: 16px; padding: 8px 14px; border: 1px solid var(--sb-border); border-radius: var(--sb-radius); background: var(--sb-surface-2); font-size: 14px; }
+.mkt-light[hidden] { display: none; }
+.mkt-light .lamp { display: inline-flex; align-items: center; gap: 8px; }
+.mkt-light .lamp::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #f2a600; }
+.mkt-light.go .lamp::before { background: var(--sb-accent); }
+.st-labels > div + div { margin-top: 6px; }
 .sel { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--sb-border); background: var(--sb-surface); color: var(--sb-text); max-width: 60%; }
 .kpis.tight { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); margin-bottom: 8px; }
 .tbl-wrap tr.grp td { font-weight: 600; background: var(--sb-surface-2); }

@@ -61,6 +61,7 @@
   </div>
 
   <main id="main" hidden>
+    <div id="mktLight" class="mkt-light" hidden></div>
     <!-- ================= 市場總覽 ================= -->
     <section id="tab-overview" class="tab">
       <div class="section-head">
@@ -144,6 +145,7 @@
         </div>
       </div>
       <div class="kpis" id="stKpis"></div>
+      <div class="card st-labels" id="stLabels" hidden></div>
       <div class="card">
         <div class="card-head"><h2>股價、法人買賣超與累積買超</h2>
           <div class="ctrls">
@@ -428,6 +430,7 @@
         <div class="card">
           <div class="card-head"><h2 id="seTodayTitle">最新名單</h2><span class="muted small" id="seTodayNote"></span></div>
           <div id="seToday" class="tbl-wrap"></div>
+          <p class="muted small" id="seLab"></p>
           <p class="muted small" id="seDisp"></p>
         </div>
         <div class="card">
@@ -459,6 +462,7 @@
             <li><b>排序</b>：法人成交規模、市值、近 3 個月營收年增，三項在候選中的百分位平均就是分數，取前 8 檔。候選不足時寧可少列。</li>
             <li><b>大盤</b>：加權指數在 20 日均線之上才列為「精選」；在均線之下改列「觀察」，不建議進場，成績分開計算。</li>
             <li><b>出場</b>：最多抱 20 個交易日。收盤價比進場價低 15% 以上，就在下一個交易日收盤賣出，所以實際虧損可能超過 15%。不設停利，因為回測中停利會太早賣掉大漲的股票。股價沒有還原股息，除息日可能誤觸停損。</li>
+            <li><b>籌碼標籤</b>：沿用電腦版的算法。「融資減＋法人買」是近 5 日融資減 5% 以上、外資和投信合計買超。「跟單分點買超」是過去 180 天跟著買、抱 5 日平均贏大盤 1% 以上的分點，當天合計買超 1,000 萬元以上。「低於外資／投信成本」是法人近 20 日還在買，但現價低於推估的平均成本。</li>
             <li><b>名單凍結</b>：隔天收盤價出現後，當天名單就不再更動，之後只補上報酬。</li>
             <li><b>限制</b>：回測只有約一年，期間大型股特別強；名單偏向大型權值股，同一檔會連續多天入選，所以有效樣本比筆數少很多。</li>
           </ul>

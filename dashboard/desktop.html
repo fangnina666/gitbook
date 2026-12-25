@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>電腦版分析 | StockBook</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="電腦版看板每天早上上傳的大盤多空、跟單分點、法人成本與綜合推薦" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" />
+  <script>
+    // 與 index.html 相同：每 5 分鐘換一次版本戳記，避免拿到舊的 css／js
+    window.SB_V = Math.floor(Date.now() / 300000);
+    document.write('<link rel="stylesheet" href="app.css?v=' + window.SB_V + '" />');
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('stockbook-theme'); } catch (e) {}
+      if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+  <style>
+    .card h3 { margin: 16px 0 6px; }
+    .checks { list-style: none; margin: 0; padding: 0; }
+    .checks li { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--sb-border); }
+    .checks li:last-child { border-bottom: 0; }
+    .checks .st { flex: none; width: 4em; font-weight: 600; }
+    .tips { margin: 6px 0 0; padding-left: 1.2em; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><a class="back" href="./">📈 StockBook</a><span class="sep">/</span><span class="title">電腦版分析</span></div>
+    <nav class="tabs">
+      <a href="#regime">大盤多空</a>
+      <a href="#follow">跟單分點</a>
+      <a href="#cost">法人成本</a>
+      <a href="#reco">綜合推薦</a>
+    </nav>
+    <div class="right"><button id="themeBtn" class="icon-btn" title="切換深淺色">◐</button></div>
+  </header>
+  <main>
+    <div class="section-head"><h1>電腦版分析 <span id="asof" class="muted"></span></h1></div>
+    <div class="note warn small">這一頁是電腦版看板算出來的結果，每天早上上傳，<b>和網頁其他分頁的名單、回測互不影響</b>。都是歷史統計與推估，<b>不是投資建議</b>。</div>
+    <div id="stale" class="note warn" hidden></div>
+    <div id="body"><div class="empty">載入中…</div></div>
+  </main>
+  <script>
+    (function () { var s = document.createElement('script'); s.src = 'desktop.js?v=' + window.SB_V; document.body.appendChild(s); })();
+  </script>
+</body>
+</html>

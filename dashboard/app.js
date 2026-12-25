@@ -512,6 +512,13 @@
     ], x.q.slice().reverse(), { empty: '沒有這檔的季財報資料' });
   }
 
+  async function renderStockLabels(c) {
+    const lab = await loadLabels();
+    if (c !== stS.code) return;
+    const own = Object.entries(LABELS).filter(([k]) => lab?.s[c]?.[k]);
+    $('stLabels').hidden = !own.length;
+    $('stLabels').innerHTML = own.map(([k, L]) => `<div><span class="rtag">${L.n}</span> ${esc(L.t(lab.s[c][k]))} <span class="muted small">${fmtD(lab.meta.asof[k])}</span></div>`).join('');
+  }
   function renderStock(code) {
     if (code) stS.code = code;
     if (!S.ph) ensureStockExtras();
@@ -533,7 +540,7 @@
     ];
     $('stKpis').innerHTML = kp.map((x) => `<div class="kpi"><div class="k">${x.k}</div><div class="v ${x.c}">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
 
-    renderFund(c); renderStockFactors(c);
+    renderFund(c); renderStockFactors(c); renderStockLabels(c);
 
     // 圖：股價／各報告點名時間軸／每日買賣超／累積買賣超
     const b = base(), x = S.dates.map(fmtD);
@@ -1370,13 +1377,42 @@
     $('v2TodayFoot').innerHTML = `分數 = 目前採用因子在這一期名單裡百分位的平均，再換成名單內百分位（100 = 最看好）。目前大盤${D.meta.mkt_up_now ? '在 20 日均線之上' : '<b class="down">在 20 日均線之下</b>'}。報告分組含「偏空」「反轉候選（風險）」等，請一併看標籤。<b>不是買賣訊號</b>。`;
   }
 
+  // ================================================================ 大盤燈號與個股籌碼標籤
+  // 進場與否只看 20 日均線（和精選名單同一條規則）；趨勢分沿用電腦版「大盤策略」的算法
+  function renderLight() {
+    const j = S.lastPx, b = S.bench, el = $('mktLight');
+    const ma = (n, k) => { let t = 0; for (let q = k - n + 1; q <= k; q++) t += b[q]; return t / n; };
+    if (j < 65 || !isNum(ma(60, j - 5))) return;
+    const m20 = ma(20, j), m60 = ma(60, j), ok = b[j] > m20;
+    const T = (ok ? 1 : -1) + (b[j] > m60 ? 1 : -1) + (m20 > ma(20, j - 5) ? 1 : -1);
+    const state = T >= 2 ? '多頭' : T <= -2 ? '空頭' : '盤整／轉折';
+    const vs = (m, n) => `${n} 日線 ${fmt(m)} 之${b[j] > m ? '上' : '下'}`;
+    el.className = 'mkt-light ' + (ok ? 'go' : 'stop');
+    el.innerHTML = `<b class="lamp">${ok ? '可以進場' : '先不進場'}</b><span>趨勢判斷：<b>${state}</b></span>`
+      + `<span class="muted">${fmtD(S.dates[j])} ${S.benchName} ${fmt(b[j])}，在 ${vs(m20, 20)}、${vs(m60, 60)}</span>`;
+    el.hidden = false;
+  }
+  // 讀不到就當作沒有標籤，不影響原本的頁面
+  const loadLabels = () => S.lab || (S.lab = getJSON('labels.json').catch(() => null));
+  const LABELS = {
+    clean: { n: '融資減＋法人買', t: (v) => `近 5 日融資 ${v[0]}%，外資＋投信買超 ${v[1]} 億` },
+    follow: { n: '跟單分點買超', t: (v) => `過去跟單有賺的 ${v[1]} 個分點，當天合計買超約 ${v[0]} 億` },
+    fcost: { n: '低於外資成本', t: (v) => `外資推估成本 ${v[0]}，現價低 ${Math.abs(v[1])}%，近 20 日仍買超` },
+    tcost: { n: '低於投信成本', t: (v) => `投信推估成本 ${v[0]}，現價低 ${Math.abs(v[1])}%，近 20 日仍買超` },
+  };
+  const labelTags = (lab, c) => Object.entries(LABELS).filter(([k]) => lab?.s[c]?.[k])
+    .map(([k, L]) => `<span class="rtag" title="${esc(L.t(lab.s[c][k]))}">${L.n}</span>`).join('');
+  // 標籤的資料日和名單不同時要說明，避免把舊資料當成當天的
+  const labelLate = (lab, d) => Object.entries(LABELS).filter(([k]) => lab.meta.asof[k] !== d)
+    .map(([k, L]) => `${L.n}（${lab.meta.asof[k] ? `資料到 ${fmtD(lab.meta.asof[k])}` : '還沒有資料'}）`).join('、');
+
   // ================================================================ 精選名單（獨立資料 select.json）
   async function renderSelect() {
     if (!S.sel) {
       try { S.sel = await getJSON('select.json'); }
       catch (e) { $('seBody').hidden = true; $('sePending').hidden = false; $('sePending').innerHTML = '<div class="empty">精選名單還沒產生（select.json）。排程跑過一次後就會出現。</div>'; return; }
     }
-    const D = S.sel, M = D.meta;
+    const D = S.sel, M = D.meta, lab = await loadLabels();
     $('seAsof').textContent = `資料至 ${fmtD(M.last)}`;
     $('seMkt').className = 'note' + (M.mkt_up ? '' : ' warn');
     $('seMkt').innerHTML = `加權指數 ${fmt(M.tx)}，20 日均線 ${fmt(M.tx_ma)}：` + (M.mkt_up ? '<b>大盤在均線之上</b>，下面是精選名單。' : '<b>⚠️ 大盤在均線之下，今天沒有精選</b>。下面只是觀察名單，不建議進場。');
@@ -1393,8 +1429,11 @@
       { h: '近 20 日漲幅', v: (x) => pct(x.r20, 1), cls: (x) => cls(x.r20) },
       { h: '日均成交', v: (x) => isNum(x.turn) ? `${fmt(x.turn, 1)} 億` : '—' },
       { h: '營收年增', v: (x) => isNum(x.rev) ? `${x.rev > 0 ? '+' : ''}${fmt(x.rev, 0)}%${x.rev >= 300 ? ' 以上' : ''}` : '—', cls: (x) => cls(x.rev) },
+      ...(lab ? [{ h: '籌碼標籤', l: true, cls: () => 'wrap', v: (x) => labelTags(lab, x.c) || '—' }] : []),
       { h: '當天報告點名', l: true, cls: () => 'wrap', v: tags },
     ];
+    const late = lab && labelLate(lab, M.last);
+    $('seLab').innerHTML = lab ? `<b>籌碼標籤只供參考，不影響名單與排名。</b>回測裡拿它們再篩一次，沒有比較好。${late ? `日期不同的標籤：${late}。` : ''}` : '';
     $('seToday').innerHTML = table(cols, today, { empty: '這一天沒有股票通過全部條件' });
     $('seDisp').innerHTML = seDisposed(M);
     $('seLiveNote').textContent = `${fmtD(M.start)} 起的名單`;
@@ -2301,7 +2340,7 @@
     const u = new Date(S.meta.updated);
     $('updated').textContent = `個股資料至 ${fmtD(S.dates[S.N - 1])} · 更新 ${u.toLocaleString('zh-TW', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
     $('loading').hidden = true; $('main').hidden = false;
-    bind(); route();
+    renderLight(); bind(); route();
   }).catch((e) => {
     console.error(e);
     $('loadingText').textContent = '資料載入失敗：' + e.message;

@@ -1,0 +1,83 @@
+name: 個股籌碼標籤
+
+# 把電腦版的融資減＋法人買、跟單分點、法人成本算成個股標籤，輸出 dashboard/data/labels.json。
+# 只供精選名單與個股頁參考，不影響任何名單。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dashboard/build/build_labels.py'
+      - '.github/workflows/labels.yml'
+  schedule:
+    - cron: '20 23 * * *'     # 台灣 07:20（分點報告約 05:00 前、融資與補充資料清晨更新之後）
+    - cron: '20 1 * * *'      # 台灣 09:20 補跑，排程延遲或當時資料還沒到齊時用
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: labels
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.token }}
+          ref: main
+
+      - name: Checkout stock_legal_info（融資、發行股數）
+        uses: actions/checkout@v4
+        with:
+          repository: fangnina666/stock_legal_info
+          path: _src/stock_legal_info
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/extra/daily/margin/
+            /data/extra/daily/qfii/
+
+      # 分點明細整包約 1 GB，只抓目錄，缺哪一天再抓那一天的檔案
+      - name: Clone stock_daily（不下載檔案內容）
+        run: git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/fangnina666/stock_daily.git _src/stock_daily
+
+      - name: 解析過的分點資料
+        uses: actions/cache@v4
+        with:
+          path: _cache/broker
+          key: broker-v1-${{ github.run_id }}
+          restore-keys: broker-v1-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: pip install -q numpy pandas pyarrow python-calamine
+
+      - name: Build labels.json
+        run: |
+          python dashboard/build/build_labels.py --extra _src/stock_legal_info/data/extra \
+            --broker-repo _src/stock_daily --cache _cache/broker
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard/data/labels.json
+          if git diff --staged --quiet; then
+            echo "No changes"; exit 0
+          fi
+          git commit -q -m "chore(dashboard): update labels $(date -u +'%Y-%m-%d %H:%M') UTC"
+          for i in 1 2 3 4; do
+            git pull --rebase -q origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1

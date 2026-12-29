@@ -2,6 +2,10 @@
 - 報告列表
   - 2026 年
     - 12 月
+      - 2026-12-29
+        - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)
+        - [email_body](/reports_his/email_body.md)
+        - [README](/reports_his/README.md)
       - 2026-12-28
         - [📈 WaveScore 智能解說 (20261228)](/reports_his/wave_score_20261228_summary_gai.md)
         - [result_台股券商分點_20261228](/reports_his/result_台股券商分點_20261228.md)
@@ -9,9 +13,6 @@
         - [result_美股_20261228_212425](/reports_his/result_美股_20261228_212425.md)
         - [result_法人進出_20261228](/reports_his/result_法人進出_20261228.md)
         - [result_法人偷偷買_20261228](/reports_his/result_法人偷偷買_20261228.md)
-        - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)
-        - [email_body](/reports_his/email_body.md)
-        - [README](/reports_his/README.md)
       - 2026-12-25
         - [result_美股_20261225_212421](/reports_his/result_美股_20261225_212421.md)
       - 2026-12-24

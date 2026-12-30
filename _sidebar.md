@@ -3,6 +3,7 @@
   - 2026 年
     - 12 月
       - 2026-12-30
+        - [result_美股_20261230_212817](/reports_his/result_美股_20261230_212817.md)
         - [result_法人進出_20261230](/reports_his/result_法人進出_20261230.md)
         - [result_法人偷偷買_20261230](/reports_his/result_法人偷偷買_20261230.md)
         - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)

@@ -1,14 +1,17 @@
 - [首頁](/README.md)
 - 報告列表
+  - 2027 年
+    - 01 月
+      - 2027-01-01
+        - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)
+        - [email_body](/reports_his/email_body.md)
+        - [README](/reports_his/README.md)
   - 2026 年
     - 12 月
       - 2026-12-31
         - [result_美股_20261231_212435](/reports_his/result_美股_20261231_212435.md)
         - [result_法人進出_20261231](/reports_his/result_法人進出_20261231.md)
         - [result_法人偷偷買_20261231](/reports_his/result_法人偷偷買_20261231.md)
-        - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)
-        - [email_body](/reports_his/email_body.md)
-        - [README](/reports_his/README.md)
       - 2026-12-30
         - [result_美股_20261230_212817](/reports_his/result_美股_20261230_212817.md)
         - [result_法人進出_20261230](/reports_his/result_法人進出_20261230.md)

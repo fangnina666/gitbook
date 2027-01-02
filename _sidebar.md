@@ -15,6 +15,9 @@
         - [result_法人進出_20261231](/reports_his/result_法人進出_20261231.md)
         - [result_法人偷偷買_20261231](/reports_his/result_法人偷偷買_20261231.md)
       - 2026-12-30
+        - [📈 WaveScore 智能解說 (20261230)](/reports_his/wave_score_20261230_summary_gai.md)
+        - [result_台股券商分點_20261230](/reports_his/result_台股券商分點_20261230.md)
+        - [📌 選股摘要 (20261230)](/reports_his/result_combined_reco_20261230.md)
         - [result_美股_20261230_212817](/reports_his/result_美股_20261230_212817.md)
         - [result_法人進出_20261230](/reports_his/result_法人進出_20261230.md)
         - [result_法人偷偷買_20261230](/reports_his/result_法人偷偷買_20261230.md)

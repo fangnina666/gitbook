@@ -11,6 +11,9 @@
   - 2026 年
     - 12 月
       - 2026-12-31
+        - [📈 WaveScore 智能解說 (20261231)](/reports_his/wave_score_20261231_summary_gai.md)
+        - [result_台股券商分點_20261231](/reports_his/result_台股券商分點_20261231.md)
+        - [📌 選股摘要 (20261231)](/reports_his/result_combined_reco_20261231.md)
         - [result_美股_20261231_212435](/reports_his/result_美股_20261231_212435.md)
         - [result_法人進出_20261231](/reports_his/result_法人進出_20261231.md)
         - [result_法人偷偷買_20261231](/reports_his/result_法人偷偷買_20261231.md)

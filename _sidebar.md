@@ -2,11 +2,12 @@
 - 報告列表
   - 2027 年
     - 01 月
-      - 2027-01-01
-        - [result_美股_20270101_212634](/reports_his/result_美股_20270101_212634.md)
+      - 2027-01-02
         - [wavescore-zhi-biao-shuo-ming-wen-jian](/reports_his/wavescore-zhi-biao-shuo-ming-wen-jian.md)
         - [email_body](/reports_his/email_body.md)
         - [README](/reports_his/README.md)
+      - 2027-01-01
+        - [result_美股_20270101_212634](/reports_his/result_美股_20270101_212634.md)
   - 2026 年
     - 12 月
       - 2026-12-31
